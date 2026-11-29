@@ -31,7 +31,10 @@ def test_unwritable_appdata_path_does_not_crash_config_or_cache(
 
     blocked = tmp_path / "regular-file"
     blocked.write_text("not a directory", encoding="utf-8")
+    # macOS 使用 ~/Library/Application Support 而非 APPDATA；兩條路徑
+    # 都必須落在同一個「父層其實是普通檔案」的可重現故障模型中。
     monkeypatch.setenv("APPDATA", str(blocked))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: blocked))
     assert load_config() == Config()
     assert save_config(Config()) is False
     cache = LibraryCache()

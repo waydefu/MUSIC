@@ -109,11 +109,18 @@ def test_load_failure_clears_path_but_publishes_error(tmp_path: Path) -> None:
     assert engine.take_transport_error() is None
 
 
-def test_rate_change_missing_file_fails_instead_of_success(tmp_path: Path) -> None:
+def test_rate_change_decoder_reopen_failure_is_not_reported_as_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path = _pcm_file(tmp_path / "vanished.wav")
     engine = AudioEngine(48000)
     assert engine.load(str(path))
-    path.unlink()
+    # Windows 會鎖住仍被解碼器開啟的檔案，不能用 unlink 模擬「重開失敗」；
+    # 在真正的重新開啟邊界注入 I/O 故障，各平台驗證的是同一個狀態契約。
+    def cannot_reopen(*args: object, **kwargs: object) -> None:
+        raise miniaudio.MiniaudioError("source disappeared before reopen")
+
+    monkeypatch.setattr(miniaudio, "stream_file", cannot_reopen)
     assert not engine.configure_output(44100)
     assert engine.sample_rate == 48000
     assert engine.state is TransportState.FAILED
