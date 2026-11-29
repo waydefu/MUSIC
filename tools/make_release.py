@@ -177,11 +177,23 @@ def verify(path: Path) -> int:
                 ):
                     print("  [error] 壓縮檔包含離開 staging 目錄的路徑")
                     return 1
-                # A real release never needs empty files: flag corrupted data
-                # rather than mistaking a list of filenames for an installable
-                # binary. Directory entries are optional.
-                if not entry.is_dir() and entry.file_size == 0:
-                    print(f"  [error] 壓縮檔有空白檔案：{entry.filename}")
+                # Python wheels can legitimately contain empty metadata markers
+                # (e.g. numpy-*.dist-info/REQUESTED). Fail closed on *runtime*
+                # payloads and explicit release requirements, not harmless marker
+                # files: rejecting every empty entry makes genuine Windows builds
+                # permanently unshippable while adding no meaningful safety.
+                critical_suffixes = (
+                    ".exe", ".dll", ".pyd", ".qsb", ".ps1", ".bat", ".qml", ".toml"
+                )
+                if (
+                    not entry.is_dir()
+                    and entry.file_size == 0
+                    and (
+                        entry.filename in required
+                        or entry.filename.lower().endswith(critical_suffixes)
+                    )
+                ):
+                    print(f"  [error] 發行必要檔案為空：{entry.filename}")
                     return 1
             bad_file = bundle.testzip()  # CRC-check *all* member payloads.
             if bad_file is not None:

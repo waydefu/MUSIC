@@ -61,6 +61,22 @@ def test_release_gate_accepts_complete_healthy_archive_fixture(tmp_path: Path) -
     assert verify(archive) == 0
 
 
+def test_release_gate_allows_empty_wheel_metadata_marker_but_not_runtime_binary(
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "metadata.zip"
+    _archive(archive)
+    with zipfile.ZipFile(archive, "a") as file:
+        # Observed in the real Windows PyInstaller bundle: pip metadata markers
+        # can be zero bytes and are never executable/runtime prerequisites.
+        file.writestr("AURORA/_internal/numpy-2.4.6.dist-info/REQUESTED", b"")
+    assert verify(archive) == 0
+
+    with zipfile.ZipFile(archive, "a") as file:
+        file.writestr("AURORA/_internal/other-runtime.dll", b"")
+    assert verify(archive) == 1
+
+
 def test_release_gate_rejects_non_zip(tmp_path: Path) -> None:
     archive = tmp_path / "fake.zip"
     archive.write_text("not a zip", encoding="ascii")
