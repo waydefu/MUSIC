@@ -5,6 +5,16 @@ import QtQuick
 QtObject {
     readonly property string appName: "AURORA"
     readonly property string appSubtitle: "極光播放器"
+    readonly property string chooseMusicFolder: "選擇音樂資料夾"
+    readonly property string motionPreference: "動態效果"
+    readonly property string followSystemMotion: "跟隨系統"
+    readonly property string reduceMotion: "減少動畫"
+    readonly property string fullMotion: "完整動畫"
+    readonly property string increaseFont: "放大字體"
+    readonly property string decreaseFont: "縮小字體"
+    readonly property string fontPreset: "字體大小"
+    readonly property string addFolder: "新增音樂資料夾"
+    readonly property string clearSearch: "清除搜尋"
 
     // 傳輸控制
     readonly property string play: "播放"
@@ -14,6 +24,8 @@ QtObject {
     readonly property string shuffle: "隨機播放"
     readonly property string repeat: "循環模式"
     readonly property string mute: "靜音"
+    readonly property string volume: "音量"
+    readonly property string playbackPosition: "播放進度"
 
     // 面板
     readonly property string playlist: "播放清單"
@@ -56,11 +68,14 @@ QtObject {
     readonly property string signalChain: "輸出鏈路"
     readonly property string codecReasons: "推理依據"
     readonly property string measuring: "量測中"
+    readonly property string unrated: "未評級"
+    readonly property string unratedReason: "資訊不足，暫不評級"
     readonly property string handsFreeWarning: "目前是藍牙通話模式，音質受限"
 
     // 視窗
     readonly property string minimise: "最小化"
     readonly property string miniMode: "迷你模式"
+    readonly property string fullscreenMode: "全螢幕"
     readonly property string close: "關閉"
     readonly property string cinemaMode: "電影模式"
     readonly property string qualityPreset: "畫質"

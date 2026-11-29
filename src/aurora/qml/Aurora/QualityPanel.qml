@@ -8,14 +8,16 @@ Item {
     property color accent: "#7B2FF7"
     property bool open: false
 
-    visible: opacity > 0.01
+    enabled: open
+    visible: open || opacity > 0.01
     opacity: open ? 1.0 : 0.0
-    x: open ? 0 : parent.width * 0.08 * Motion.travel
+    property real slide: open ? 0 : parent.width * 0.08 * Motion.travel
+    transform: Translate { x: root.slide }
 
     Behavior on opacity { NumberAnimation { duration: Motion.panel } }
-    Behavior on x {
+    Behavior on slide {
         NumberAnimation {
-            duration: Motion.panel
+            duration: Motion.reduced ? 0 : Motion.panel
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Motion.emphasizedDecelerate
         }
@@ -25,7 +27,7 @@ Item {
         anchors.fill: parent
         tint: root.accent
 
-        Text {
+        Text { textFormat: Text.PlainText
             id: header
             anchors.top: parent.top
             anchors.left: parent.left
@@ -37,13 +39,19 @@ Item {
             font.weight: Font.DemiBold
         }
 
-        Text {
+        Text { textFormat: Text.PlainText
+            objectName: "qualityRating"
             anchors.right: parent.right
             anchors.rightMargin: 18
             anchors.verticalCenter: header.verticalCenter
-            text: root.controller ? "★".repeat(root.controller.stars) : ""
-            color: root.accent
-            font.pixelSize: (15) * Appearance.fontScale
+            text: root.controller && root.controller.stars > 0
+                  ? "★".repeat(root.controller.stars) : Strings.unrated
+            Accessible.name: root.controller && root.controller.stars > 0
+                             ? text : Strings.unratedReason
+            color: root.controller && root.controller.stars > 0
+                   ? root.accent : Qt.rgba(1, 1, 1, 0.62)
+            font.pixelSize: (root.controller && root.controller.stars > 0 ? 15 : 11)
+                            * Appearance.fontScale
             font.letterSpacing: 1
         }
 
@@ -79,7 +87,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.margins: 12
                         spacing: 4
-                        Text {
+                        Text { textFormat: Text.PlainText
                             width: parent.width
                             text: root.controller ? root.controller.deviceName : "—"
                             color: "white"
@@ -87,7 +95,7 @@ Item {
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
-                        Text {
+                        Text { textFormat: Text.PlainText
                             text: root.controller
                                   ? root.controller.transportLabel + " · " + root.controller.endpointFormat
                                   : "—"
@@ -97,7 +105,7 @@ Item {
                     }
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     text: Strings.signalChain
                     color: Qt.rgba(1, 1, 1, 0.58)
                     font.pixelSize: (10) * Appearance.fontScale
@@ -131,14 +139,14 @@ Item {
                             Column {
                                 width: parent.width - 14
                                 spacing: 2
-                                Text {
+                                Text { textFormat: Text.PlainText
                                     width: parent.width
                                     text: modelData.label
                                     color: "white"
                                     font.pixelSize: (12) * Appearance.fontScale
                                     elide: Text.ElideRight
                                 }
-                                Text {
+                                Text { textFormat: Text.PlainText
                                     width: parent.width
                                     text: modelData.detail + " · " + modelData.badge
                                     color: Qt.rgba(1, 1, 1, 0.45)
@@ -150,7 +158,7 @@ Item {
                     }
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     visible: root.controller && root.controller.measurementProgress !== ""
                     text: root.controller ? root.controller.measurementProgress : ""
                     color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.86)
@@ -165,7 +173,7 @@ Item {
                         height: warning.implicitHeight + 18
                         radius: 8
                         color: Qt.rgba(1, 0.34, 0.25, 0.15)
-                        Text {
+                        Text { textFormat: Text.PlainText
                             id: warning
                             anchors.left: parent.left
                             anchors.right: parent.right
@@ -183,7 +191,7 @@ Item {
                     width: parent.width
                     spacing: 5
                     visible: root.controller && root.controller.codecReasons.length > 0
-                    Text {
+                    Text { textFormat: Text.PlainText
                         text: Strings.codecReasons
                         color: Qt.rgba(1, 1, 1, 0.58)
                         font.pixelSize: (10) * Appearance.fontScale

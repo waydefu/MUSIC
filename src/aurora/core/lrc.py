@@ -16,6 +16,7 @@ import re
 from bisect import bisect_right
 from contextlib import suppress
 
+from aurora.core.constants import MAX_LRC_OFFSET_MS
 from aurora.core.models import LyricLine, Lyrics, LyricWord
 
 #: ``[mm:ss.xx]``；小數部分可用 ``.`` 或 ``:`` 分隔，長度 1–3 位。
@@ -72,7 +73,9 @@ def parse_lrc(text: str) -> Lyrics:
                 lowered = key.lower()
                 if lowered == "offset":
                     with suppress(ValueError):
-                        offset_ms = int(value.strip())
+                        candidate = int(value.strip())
+                        if abs(candidate) <= MAX_LRC_OFFSET_MS:
+                            offset_ms = candidate
                 elif lowered == "ti":
                     title = value.strip()
                 elif lowered == "ar":

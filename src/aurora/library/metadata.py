@@ -19,6 +19,10 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import math
+import os
+import stat as stat_module
+import tempfile
 from pathlib import Path
 
 import mutagen
@@ -28,7 +32,7 @@ from mutagen.mp3 import MP3
 from mutagen.oggvorbis import OggVorbis
 from mutagen.wave import WAVE
 
-from aurora.core.constants import LYRICS_EXTENSION
+from aurora.core.constants import LYRICS_EXTENSION, MAX_COVER_CACHE_BYTES, MAX_LRC_BYTES
 from aurora.core.models import AudioFormat, Track
 from aurora.core.paths import covers_dir
 
@@ -105,15 +109,24 @@ def _image_suffix(data: bytes) -> str:
 
 def _cache_cover(data: bytes) -> str | None:
     """把封面寫進快取目錄，回傳路徑。內容相同的圖只會存一份。"""
-    if not data:
+    if not data or len(data) > MAX_COVER_CACHE_BYTES:
         return None
     digest = hashlib.sha1(data, usedforsecurity=False).hexdigest()[:20]
-    target = covers_dir() / f"{digest}{_image_suffix(data)}"
-    if not target.exists():
-        try:
-            target.write_bytes(data)
-        except OSError:
-            return None
+    try:
+        target = covers_dir() / f"{digest}{_image_suffix(data)}"
+        if not target.exists():
+            # 同一首歌可能同時由 UI 與背景執行緒解析。直接 write_bytes
+            # 會讓 QML 在寫到一半時看到不完整的圖片。
+            fd, temp_name = tempfile.mkstemp(prefix=f".{digest}-", dir=target.parent)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.replace(temp_name, target)
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp_name)
+    except OSError:
+        return None
     return str(target)
 
 
@@ -139,6 +152,8 @@ def read_track_stub(path: str | Path) -> Track | None:
         stat = target.stat()
     except OSError:
         return None
+    if not stat_module.S_ISREG(stat.st_mode):
+        return None
 
     suffix = target.suffix.lower()
     return Track(
@@ -148,6 +163,9 @@ def read_track_stub(path: str | Path) -> Track | None:
         lossless=suffix in _LOSSLESS_SUFFIXES,
         mtime=stat.st_mtime,
         size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        file_dev=stat.st_dev,
+        file_ino=stat.st_ino,
     )
 
 
@@ -157,6 +175,8 @@ def read_track(path: str | Path) -> Track | None:
     try:
         stat = target.stat()
     except OSError:
+        return None
+    if not stat_module.S_ISREG(stat.st_mode):
         return None
 
     suffix = target.suffix.lower()
@@ -174,11 +194,20 @@ def read_track(path: str | Path) -> Track | None:
             lossless=suffix in _LOSSLESS_SUFFIXES,
             mtime=stat.st_mtime,
             size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            file_dev=stat.st_dev,
+            file_ino=stat.st_ino,
         )
 
     info = getattr(audio, "info", None)
-    duration = float(getattr(info, "length", 0.0) or 0.0)
-    bitrate = int(getattr(info, "bitrate", 0) or 0) // 1000
+    try:
+        duration = float(getattr(info, "length", 0.0) or 0.0)
+        bitrate = int(getattr(info, "bitrate", 0) or 0) // 1000
+        fmt = _audio_format(info, suffix)
+        if not math.isfinite(duration) or duration < 0 or bitrate < 0:
+            return read_track_stub(target)
+    except (TypeError, ValueError, OverflowError):
+        return read_track_stub(target)
 
     # 無損容器的 mutagen 不一定給 bitrate，用檔案大小自己算
     if bitrate <= 0 and duration > 0:
@@ -190,7 +219,7 @@ def read_track(path: str | Path) -> Track | None:
         artist=_first_text(audio.tags, _ARTIST_KEYS),
         album=_first_text(audio.tags, _ALBUM_KEYS),
         duration_sec=duration,
-        fmt=_audio_format(info, suffix),
+        fmt=fmt,
         bitrate_kbps=bitrate or None,
         codec=_codec_name(audio, suffix),
         lossless=suffix in _LOSSLESS_SUFFIXES,
@@ -198,6 +227,9 @@ def read_track(path: str | Path) -> Track | None:
         year=_first_text(audio.tags, ("date", "TDRC", "year")),
         mtime=stat.st_mtime,
         size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        file_dev=stat.st_dev,
+        file_ino=stat.st_ino,
     )
 
 
@@ -220,7 +252,11 @@ def read_lyrics_text(path: str | Path) -> str:
     if sidecar.is_file():
         for encoding in ("utf-8-sig", "utf-8", "cp950", "gbk", "latin-1"):
             try:
-                return sidecar.read_text(encoding=encoding)
+                with sidecar.open("rb") as stream:
+                    raw = stream.read(MAX_LRC_BYTES + 1)
+                if len(raw) > MAX_LRC_BYTES:
+                    break
+                return raw.decode(encoding)
             except (UnicodeDecodeError, OSError):
                 continue
 

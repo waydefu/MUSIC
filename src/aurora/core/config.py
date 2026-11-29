@@ -12,11 +12,17 @@ import contextlib
 import json
 import math
 import os
+import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Literal
 
-from aurora.core.constants import EQ_BAND_HZ, EQ_GAIN_LIMIT_DB
+from aurora.core.constants import (
+    EQ_BAND_HZ,
+    EQ_GAIN_LIMIT_DB,
+    MAX_CONFIG_BYTES,
+    MAX_WINDOW_DIMENSION,
+)
 from aurora.core.paths import config_file
 
 RepeatMode = Literal["off", "all", "one"]
@@ -37,10 +43,12 @@ class WindowGeometry:
     y: int = -1
     width: int = 1180
     height: int = 760
+    # None 代表舊版設定，依原始座標推定；True 允許負座標的副螢幕。
+    placed: bool | None = None
 
     @property
     def is_placed(self) -> bool:
-        return self.x >= 0 and self.y >= 0
+        return self.placed if self.placed is not None else (self.x >= 0 and self.y >= 0)
 
 
 @dataclass(slots=True)
@@ -103,11 +111,27 @@ class Config:
 
         window = raw.get("window")
         if isinstance(window, dict):
+            defaults = WindowGeometry()
+            def integer(value: object, fallback: int) -> int:
+                if (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                ):
+                    return int(value)
+                if isinstance(value, str):
+                    try:
+                        return int(value)
+                    except ValueError:
+                        pass
+                return fallback
+
             config.window = WindowGeometry(
-                x=int(window.get("x", -1)),
-                y=int(window.get("y", -1)),
-                width=int(window.get("width", 1180)),
-                height=int(window.get("height", 760)),
+                x=integer(window.get("x"), defaults.x),
+                y=integer(window.get("y"), defaults.y),
+                width=integer(window.get("width"), defaults.width),
+                height=integer(window.get("height"), defaults.height),
+                placed=window.get("placed") if type(window.get("placed")) is bool else None,
             )
 
         config._sanitize()
@@ -129,28 +153,56 @@ class Config:
         self.current_position = max(0.0, finite(self.current_position, 0.0))
         self.font_scale = min(max(finite(self.font_scale, defaults.font_scale), 0.8), 1.35)
 
-        if self.repeat not in _REPEAT_MODES:
+        if not isinstance(self.repeat, str) or self.repeat not in _REPEAT_MODES:
             self.repeat = "off"
-        if self.quality_preset not in _QUALITY_PRESETS:
+        if not isinstance(self.quality_preset, str) or self.quality_preset not in _QUALITY_PRESETS:
             self.quality_preset = "cinematic"
-        if self.open_panel not in _PANEL_NAMES:
+        if not isinstance(self.open_panel, str) or self.open_panel not in _PANEL_NAMES:
             self.open_panel = "playlist"
 
-        self.playlist = [str(item) for item in self.playlist if isinstance(item, str)]
-        self.library_folders = [str(item) for item in self.library_folders if isinstance(item, str)]
+        self.playlist = (
+            [item for item in self.playlist if isinstance(item, str) and item]
+            if isinstance(self.playlist, list) else []
+        )
+        self.library_folders = (
+            [item for item in self.library_folders if isinstance(item, str) and item]
+            if isinstance(self.library_folders, list) else []
+        )
+
+        def boolean(value: object, default: bool = False) -> bool:
+            if type(value) is bool:
+                return value
+            if isinstance(value, (int, float)) and math.isfinite(value):
+                return value != 0
+            if isinstance(value, str):
+                lowered = value.strip().casefold()
+                if lowered in {"true", "1", "yes", "on"}:
+                    return True
+                if lowered in {"false", "0", "no", "off", ""}:
+                    return False
+            return default
+
+        self.muted = boolean(self.muted)
+        self.shuffle = boolean(self.shuffle)
+        self.mini_mode = boolean(self.mini_mode)
+        self.cinema_mode = boolean(self.cinema_mode)
 
         if not self.playlist:
             self.current_index = -1
         else:
-            self.current_index = min(max(int(self.current_index), -1), len(self.playlist) - 1)
+            try:
+                self.current_index = min(max(int(self.current_index), -1), len(self.playlist) - 1)
+            except (ValueError, OverflowError, TypeError):
+                self.current_index = -1
 
         if self.reduce_motion is not None:
-            self.reduce_motion = bool(self.reduce_motion)
+            self.reduce_motion = boolean(self.reduce_motion)
 
         # 音效的值全部來自使用者可編輯的 JSON，一律夾回合法範圍。
         # 段數不對就整組丟掉退回全平 —— 補零會讓使用者拿到一條他沒設定過的
         # 曲線，那比重置更難理解。
-        self.eq_enabled = bool(self.eq_enabled)
+        self.eq_enabled = boolean(self.eq_enabled)
+        self.eq_gains = self.eq_gains if isinstance(self.eq_gains, list) else []
         gains = [
             min(max(float(value), -EQ_GAIN_LIMIT_DB), EQ_GAIN_LIMIT_DB)
             for value in self.eq_gains
@@ -161,12 +213,12 @@ class Config:
         self.spatial_amount = min(
             max(finite(self.spatial_amount, defaults.spatial_amount), 0.0), 1.0
         )
-        self.binaural = bool(self.binaural)
-        self.hrtf_profile = str(self.hrtf_profile or "")
+        self.binaural = boolean(self.binaural)
+        self.hrtf_profile = self.hrtf_profile if isinstance(self.hrtf_profile, str) else ""
         self.hrtf_accuracy = min(max(finite(self.hrtf_accuracy, defaults.hrtf_accuracy), 0.0), 1.0)
 
-        self.window.width = max(720, int(self.window.width))
-        self.window.height = max(480, int(self.window.height))
+        self.window.width = min(MAX_WINDOW_DIMENSION, max(720, int(self.window.width)))
+        self.window.height = min(MAX_WINDOW_DIMENSION, max(480, int(self.window.height)))
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -177,9 +229,13 @@ def load_config(path: Path | None = None) -> Config:
     看到 BOM 會直接拋 JSONDecodeError —— 結果就是使用者手動編輯過設定檔之後，
     所有設定無聲無息地全部回到預設值。``utf-8-sig`` 兩種都吃得下。
     """
-    target = path or config_file()
     try:
-        raw = json.loads(target.read_text(encoding="utf-8-sig"))
+        target = path if path is not None else config_file()
+        with target.open("rb") as stream:
+            content = stream.read(MAX_CONFIG_BYTES + 1)
+        if len(content) > MAX_CONFIG_BYTES:
+            return Config()
+        raw = json.loads(content.decode("utf-8-sig"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return Config()
 
@@ -194,17 +250,19 @@ def load_config(path: Path | None = None) -> Config:
 
 def save_config(config: Config, path: Path | None = None) -> bool:
     """原子寫入。回傳是否成功 —— 存不了設定不該中斷播放。"""
-    target = path or config_file()
-    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary: str | None = None
     try:
+        target = path if path is not None else config_file()
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(
-            json.dumps(config.to_dict(), ensure_ascii=False, indent=2, allow_nan=False),
-            encoding="utf-8",
-        )
+        payload = json.dumps(config.to_dict(), ensure_ascii=False, indent=2, allow_nan=False)
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{target.name}-", dir=target.parent)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(payload)
         os.replace(temporary, target)
     except (OSError, TypeError, ValueError, OverflowError):
-        with contextlib.suppress(OSError):
-            temporary.unlink(missing_ok=True)
         return False
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
     return True

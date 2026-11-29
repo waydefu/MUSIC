@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from codecs import BOM_UTF8
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -112,14 +114,24 @@ def stage() -> Path:
 
 def archive(stage_dir: Path) -> Path:
     target = ROOT / "dist" / f"AURORA-{__version__}-windows-x64.zip"
-    target.unlink(missing_ok=True)
-
+    target.parent.mkdir(parents=True, exist_ok=True)
     files = sorted(item for item in stage_dir.rglob("*") if item.is_file())
     print(f"壓縮 {len(files)} 個檔案…")
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
-        for item in files:
-            bundle.write(item, item.relative_to(stage_dir))
-    return target
+    descriptor, temp_name = tempfile.mkstemp(
+        prefix="aurora-release-", suffix=".zip", dir=target.parent
+    )
+    os.close(descriptor)
+    candidate = Path(temp_name)
+    try:
+        with zipfile.ZipFile(candidate, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+            for item in files:
+                bundle.write(item, item.relative_to(stage_dir))
+    except BaseException:
+        candidate.unlink(missing_ok=True)
+        raise
+    # Caller must verify this temporary candidate before atomically publishing
+    # it over the previous release. Never delete a valid release on failure.
+    return candidate
 
 
 def checksum(path: Path) -> str:
@@ -131,7 +143,7 @@ def checksum(path: Path) -> str:
 
 
 def verify(path: Path) -> int:
-    """Confirm the archive really contains everything a fresh machine needs."""
+    """Validate the complete archive's payload, not just entry names."""
     required = (
         "安裝.bat",
         "install.ps1",
@@ -146,13 +158,59 @@ def verify(path: Path) -> int:
     )
     prefixes = ("AURORA/_internal/_cffi_backend", "AURORA/_internal/_miniaudio")
 
-    with zipfile.ZipFile(path) as bundle:
-        names = set(bundle.namelist())
+    try:
+        with zipfile.ZipFile(path) as bundle:
+            entries = bundle.infolist()
+            names = {entry.filename for entry in entries}
+            if len(names) != len(entries):
+                print("  [error] 壓縮檔存在重複的 entry，來源不明確")
+                return 1
+            for entry in entries:
+                portable_name = entry.filename.replace("\\", "/")
+                pieces = PurePosixPath(portable_name).parts
+                # Reject both Unix ZIP-slip paths and Windows drive/UNC paths
+                # even when this verifier itself is executed on another OS.
+                if (
+                    entry.filename.startswith(("/", "\\"))
+                    or PureWindowsPath(entry.filename).drive
+                    or ".." in pieces
+                ):
+                    print("  [error] 壓縮檔包含離開 staging 目錄的路徑")
+                    return 1
+                # Python wheels can legitimately contain empty metadata markers
+                # (e.g. numpy-*.dist-info/REQUESTED). Fail closed on *runtime*
+                # payloads and explicit release requirements, not harmless marker
+                # files: rejecting every empty entry makes genuine Windows builds
+                # permanently unshippable while adding no meaningful safety.
+                critical_suffixes = (
+                    ".exe", ".dll", ".pyd", ".qsb", ".ps1", ".bat", ".qml", ".toml"
+                )
+                if (
+                    not entry.is_dir()
+                    and entry.file_size == 0
+                    and (
+                        entry.filename in required
+                        or entry.filename.lower().endswith(critical_suffixes)
+                    )
+                ):
+                    print(f"  [error] 發行必要檔案為空：{entry.filename}")
+                    return 1
+            bad_file = bundle.testzip()  # CRC-check *all* member payloads.
+            if bad_file is not None:
+                print(f"  [error] 壓縮檔 checksum 不符合：{bad_file}")
+                return 1
+            exe = "AURORA/AURORA.exe"
+            if exe in names and bundle.read(exe)[:2] != b"MZ":
+                print("  [error] AURORA.exe 並非有效 PE 檔案開頭")
+                return 1
+    except (OSError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+        print(f"  [error] 發行壓縮檔無法完整讀取：{exc}")
+        return 1
 
     missing = [name for name in required if name not in names]
     for prefix in prefixes:
-        if not any(name.startswith(prefix) for name in names):
-            missing.append(prefix + "*")
+        if not any(name.startswith(prefix) and name.endswith(".pyd") for name in names):
+            missing.append(prefix + "*.pyd")
 
     if missing:
         for name in missing:
@@ -176,24 +234,66 @@ def main() -> int:
         print(f"找不到建置產物：{BUNDLE}")
         return 1
 
+    if options.skip_build:
+        # Repackaging may skip expensive PyInstaller analysis, but it must not
+        # bypass frozen QML/platform verification of the *existing* build.
+        check = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "build_exe.py"), "--skip-build", "--verify"],
+            cwd=ROOT,
+            check=False,
+        )
+        if check.returncode:
+            return check.returncode
+
     if check_installer_encoding() != 0:
         return 1
 
     stage_dir = stage()
-    target = archive(stage_dir)
-    shutil.rmtree(stage_dir, ignore_errors=True)
+    try:
+        candidate = archive(stage_dir)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
-    if verify(target) != 0:
-        return 1
-
-    size_mb = target.stat().st_size / 1024**2
-    digest = checksum(target)
+    try:
+        if verify(candidate) != 0:
+            return 1
+        size_mb = candidate.stat().st_size / 1024**2
+        digest = checksum(candidate)
+        target = ROOT / "dist" / f"AURORA-{__version__}-windows-x64.zip"
+        checksum_target = target.with_suffix(".zip.sha256")
+        checksum_candidate = candidate.with_suffix(".sha256")
+        checksum_candidate.write_text(f"{digest}  {target.name}\n", encoding="utf-8")
+        previous = target.with_name(target.name + ".previous")
+        try:
+            if previous.exists():
+                raise FileExistsError(f"stale previous release backup: {previous}")
+            if target.exists():
+                os.replace(target, previous)
+            os.replace(candidate, target)
+            try:
+                os.replace(checksum_candidate, checksum_target)
+            except BaseException:
+                # Do not leave a new archive paired with an old checksum if
+                # publishing the manifest failed halfway through.
+                target.unlink(missing_ok=True)
+                if previous.exists():
+                    os.replace(previous, target)
+                raise
+            try:
+                previous.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"  [warning] 舊版暫存 ZIP 尚待手動清除：{exc}")
+        except BaseException:
+            if previous.exists():
+                os.replace(previous, target)
+            raise
+        finally:
+            checksum_candidate.unlink(missing_ok=True)
+    finally:
+        candidate.unlink(missing_ok=True)
     print(f"\n{target.name}")
     print(f"  大小   {size_mb:.0f} MB")
     print(f"  SHA256 {digest}")
-    (target.with_suffix(".zip.sha256")).write_text(
-        f"{digest}  {target.name}\n", encoding="utf-8"
-    )
     return 0
 
 

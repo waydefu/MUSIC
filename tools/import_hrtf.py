@@ -48,9 +48,10 @@ from __future__ import annotations
 
 import argparse
 import re
+import struct
 import sys
-import wave
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 import numpy.typing as npt
@@ -64,6 +65,15 @@ from aurora.core.constants import (
 from aurora.core.paths import hrtf_dir, hrtf_file
 
 FloatArray = npt.NDArray[np.float64]
+
+
+class HrtfPayload(TypedDict):
+    sample_rate: np.int32
+    azimuths: FloatArray
+    ipsi: FloatArray
+    contra: FloatArray
+    near_ear: str
+    trimmed: np.int32
 
 #: 要匯出的方位角。場景左右對稱，所以只取正的一半（見 core/hrtf.py 的推導）。
 TARGETS = (0.0, HRTF_FRONT_AZIMUTH_DEG, HRTF_SURROUND_AZIMUTH_DEG)
@@ -82,26 +92,84 @@ _ONSET_GUARD = 8
 
 
 def read_stereo_wav(path: Path) -> tuple[int, FloatArray, FloatArray]:
-    """讀立體聲 WAV，回傳 ``(取樣率, 左, 右)``，正規化到 −1..1。"""
-    with wave.open(str(path), "rb") as handle:
-        if handle.getnchannels() != 2:
-            raise ValueError(f"{path.name} 不是立體聲（左耳／右耳各一軌）")
-        width = handle.getsampwidth()
-        rate = handle.getframerate()
-        raw = handle.readframes(handle.getnframes())
+    """讀立體聲 WAV 的 PCM 8/16/24/32 或 IEEE float32，回傳有限值。
 
-    if width == 2:
+    WAV 的 32-bit *儲存寬度*無法識別 integer 或 IEEE float；必須讀 RIFF
+    ``fmt`` 中的 format tag。Python 3.11 的 ``wave`` 只認 PCM，讀不了
+    IEEE float（format tag 3），所以使用小而嚴格的 RIFF chunk parser。
+    """
+    tag: int | None = None
+    rate = 0
+    width = 0
+    block_align = 0
+    raw: bytes | None = None
+    with path.open("rb") as handle:
+        header = handle.read(12)
+        if len(header) != 12 or header[:4] != b"RIFF" or header[8:] != b"WAVE":
+            raise ValueError(f"{path.name} 不是 RIFF WAVE 檔案")
+        riff_size = struct.unpack_from("<I", header, 4)[0]
+        remaining = riff_size - 4  # WAVE occupies four bytes of RIFF payload.
+        while remaining >= 8:
+            chunk = handle.read(8)
+            if len(chunk) != 8:
+                raise ValueError(f"{path.name} 的 RIFF chunk 不完整")
+            kind, size = struct.unpack("<4sI", chunk)
+            remaining -= 8
+            padded = size + (size & 1)
+            if padded > remaining:
+                raise ValueError(f"{path.name} 的 RIFF chunk 長度錯誤")
+            if kind == b"fmt ":
+                payload = handle.read(size)
+                if len(payload) < 16:
+                    raise ValueError(f"{path.name} 的 WAV fmt 不完整")
+                tag, channels, rate, _, block_align, bits = struct.unpack_from(
+                    "<HHIIHH", payload
+                )
+                width = (bits + 7) // 8
+                if tag == 0xFFFE and len(payload) >= 40:
+                    # WAVE_FORMAT_EXTENSIBLE: the subformat GUID begins with
+                    # the ordinary PCM(1) or IEEE_FLOAT(3) format tag.
+                    guid = payload[24:40]
+                    if guid[4:] == bytes.fromhex("00001000800000aa00389b71"):
+                        tag = struct.unpack_from("<I", guid)[0]
+                if channels != 2:
+                    raise ValueError(f"{path.name} 不是立體聲（左耳／右耳各一軌）")
+                if rate <= 0 or block_align != 2 * width:
+                    raise ValueError(f"{path.name} 的 WAV fmt 參數不正確")
+            elif kind == b"data":
+                if tag is None:
+                    raise ValueError(f"{path.name} 缺少前置的 WAV fmt chunk")
+                if size > 128 * 1024 * 1024:
+                    raise ValueError(f"{path.name} 的 WAV 資料過大")
+                raw = handle.read(size)
+                if len(raw) != size:
+                    raise ValueError(f"{path.name} 的 WAV data 不完整")
+            else:
+                handle.seek(size, 1)
+            if size & 1:
+                handle.seek(1, 1)
+            remaining -= padded
+            if raw is not None:
+                break
+
+    if raw is None or tag is None or not raw or len(raw) % block_align:
+        raise ValueError(f"{path.name} 的 WAV data 缺失或樣本不完整")
+    if tag == 1 and width == 1:
+        samples = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
+    elif tag == 1 and width == 2:
         samples = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768.0
-    elif width == 4:
-        # 32-bit 的 HRIR 幾乎都是 float；整數版的話下面的正規化會偏掉，
-        # 但 HRTF 只在乎相對關係，整體增益不影響方向線索。
+    elif tag == 1 and width == 4:
+        samples = np.frombuffer(raw, dtype="<i4").astype(np.float64) / 2147483648.0
+    elif tag == 3 and width == 4:
         samples = np.frombuffer(raw, dtype="<f4").astype(np.float64)
-    elif width == 3:
+    elif tag == 1 and width == 3:
         packed = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
         value = packed[:, 0] | (packed[:, 1] << 8) | (packed[:, 2] << 16)
         samples = np.where(value & 0x800000, value - 0x1000000, value) / 8388608.0
     else:
-        raise ValueError(f"{path.name} 的位元深度不支援（{width * 8}-bit）")
+        raise ValueError(f"{path.name} 的 WAV 編碼不支援（tag={tag}, {width * 8}-bit）")
+    if not np.isfinite(samples).all():
+        raise ValueError(f"{path.name} 含有非有限 WAV 樣本")
 
     frames = samples.reshape(-1, 2)
     return rate, frames[:, 0], frames[:, 1]
@@ -178,7 +246,7 @@ def detect_near_ear(measured: dict[float, tuple[FloatArray, FloatArray]]) -> str
     )
 
 
-def build(sources: dict[float, Path], near_ear: str | None = None) -> dict[str, object]:
+def build(sources: dict[float, Path], near_ear: str | None = None) -> HrtfPayload:
     """讀出每個方位角的近耳／遠耳 HRIR，組成 npz 的內容。"""
     rates: set[int] = set()
     lengths: set[int] = set()
@@ -267,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
         payload = build(sources, options.near_ear)
-    except (OSError, ValueError, wave.Error) as error:
+    except (OSError, ValueError) as error:
         print(f"轉換失敗：{error}", file=sys.stderr)
         return 1
 
@@ -280,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, **payload)
 
-    taps = int(payload["ipsi"].shape[1])  # type: ignore[union-attr]
+    taps = int(payload["ipsi"].shape[1])
     print(f"寫入 {out}")
     print(f"  取樣率 {int(payload['sample_rate'])} Hz、{taps} 抽頭、方位角 {list(TARGETS)}")
     how = "量測判定" if options.near_ear is None else "手動指定"

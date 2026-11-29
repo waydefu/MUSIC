@@ -265,6 +265,34 @@ def test_headroom_explains_why_boosting_is_not_louder(fx: object) -> None:
     assert controller.headroomDb == 0.0
 
 
+def test_headroom_ignores_unrepresentable_high_band_on_low_rate_output() -> None:
+    """高頻控制點超出 Nyquist 時不能把整段可聽頻率平白壓低。"""
+    _app()
+    engine = AudioEngine(16000)
+    try:
+        controller = AudioFxController(engine, Config())
+        controller.setEqEnabled(True)
+        controller.setBandGain(BANDS - 1, 12.0)
+        assert controller.bandGains[-1] == pytest.approx(12.0)
+        assert controller.headroomDb == pytest.approx(0.0)
+        assert engine.graph.stages == ()
+
+        # 相同曲線在耳機恢復 48 kHz 後必須重新生效，不能因為此前
+        # 16 kHz 沒有 stage 就一直維持旁路。
+        assert engine.configure_output(48000)
+        controller.on_output_rate_changed()
+        assert controller.headroomDb == pytest.approx(-12.0)
+        assert _chain_types(engine) == EXPECTED_CHAIN
+
+        # 而且切回較低取樣率要再次卸下實際無效的處理器與 limiter。
+        assert engine.configure_output(16000)
+        controller.on_output_rate_changed()
+        assert controller.headroomDb == pytest.approx(0.0)
+        assert engine.graph.stages == ()
+    finally:
+        engine.close()
+
+
 def test_band_labels_match_band_count(fx: object) -> None:
     controller, _, _ = fx
     assert len(controller.bandLabels) == BANDS

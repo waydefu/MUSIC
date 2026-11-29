@@ -95,16 +95,22 @@ class DspGraph:
             tuple[AudioProcessor, ...],
             tuple[int, ...],
             tuple[Callable[[FloatArray], None] | None, ...],
-        ] = ((), (), ())
+            tuple[tuple[int, int] | None, ...],
+        ] = ((), (), (), ())
         self._snapshot_processors: tuple[SnapshotProcessor, ...] = ()
         self._reset_epochs: dict[int, int] = {}
         self._applied_epochs: dict[int, int] = {}
-        self._bypass = False
+        # Publish the bypass state and its re-entry epoch together. The audio
+        # callback alone resets history when effects are enabled again.
+        self._bypass_request = (False, 0)
+        self._applied_bypass_epoch = 0
+        self._committed_latency_frames = 0
         self._degraded = False
         self._reason: str | None = None
         self._pending_reason: str | None = None
         self._config: tuple[int, int, int] | None = None
         self._workspace: FloatArray | None = None
+        self._finite_workspace: npt.NDArray[np.bool_] | None = None
         # 每一級最後一次是用哪組參數 prepare 的。以 id 為鍵並同時留住物件本身，
         # 避免處理器被回收後 id 被別的物件重用而誤判成「已經 prepare 過」。
         # 不用 WeakKeyDictionary：dataclass 之類的處理器可能不可雜湊。
@@ -119,11 +125,15 @@ class DspGraph:
     @property
     def bypass(self) -> bool:
         """使用者要求的 Hard Bypass。"""
-        return self._bypass
+        return self._bypass_request[0]
 
     @bypass.setter
     def bypass(self, value: bool) -> None:
-        self._bypass = bool(value)
+        previous, epoch = self._bypass_request
+        requested = bool(value)
+        if previous and not requested:
+            epoch += 1
+        self._bypass_request = (requested, epoch)
 
     @property
     def degraded(self) -> bool:
@@ -138,14 +148,49 @@ class DspGraph:
     @property
     def active(self) -> bool:
         """這次回呼會不會真的做事。"""
-        return bool(self._publication[0]) and not self._bypass and not self._degraded
+        return bool(self._publication[0]) and not self.bypass and not self._degraded
 
     @property
     def latency_frames(self) -> int:
         """整條級聯的演算法延遲。bypass 或降級時是 0。"""
         if not self.active:
             return 0
-        return sum(stage.latency_frames for stage in self._publication[0])
+        return self._published_timing()[0]
+
+    @property
+    def tail_frames(self) -> int:
+        """Last-input-to-last-output duration beyond the cascade's latency.
+
+        This is *not* a replacement for latency compensation. It represents
+        physical FIR/delay/STFT history after the final source sample.
+        """
+        return self._published_timing()[1]
+
+    @property
+    def drain_frames(self) -> int:
+        """Zero-input frames needed at EOF to make the entire cascade audible."""
+        latency, tail = self._published_timing()
+        return latency + tail
+
+    @property
+    def committed_latency_frames(self) -> int:
+        """Latency from the last successful callback, not a subsequent UI edit."""
+        return self._committed_latency_frames
+
+    def _published_timing(self) -> tuple[int, int]:
+        if self._degraded or self.bypass:
+            return 0, 0
+        stages, _, _, timings = self._publication
+        latency = 0
+        tail = 0
+        for stage, captured in zip(stages, timings, strict=True):
+            current = captured if captured is not None else (
+                stage.latency_frames,
+                getattr(stage, "tail_frames", 0),
+            )
+            latency += current[0]
+            tail += current[1]
+        return latency, tail
 
     def take_degradation(self) -> str | None:
         """消費「剛剛降級了」這個事件。UI 輪詢一次，讀到就自動清除。
@@ -200,11 +245,17 @@ class DspGraph:
 
     def _publish(self, stages: tuple[AudioProcessor, ...]) -> None:
         registered = {id(stage): stage for stage in self._snapshot_processors}
+        snapshots = tuple(
+            registered[id(stage)].snapshot_process() if id(stage) in registered else None
+            for stage in stages
+        )
         self._publication = (
             tuple(stages),
             tuple(self._reset_epochs.get(id(stage), 0) for stage in stages),
+            snapshots,
             tuple(
-                registered[id(stage)].snapshot_process() if id(stage) in registered else None
+                (stage.latency_frames, getattr(stage, "tail_frames", 0))
+                if id(stage) in registered else None
                 for stage in stages
             ),
         )
@@ -217,6 +268,7 @@ class DspGraph:
         """
         self._config = (sample_rate, channels, max_frames)
         self._workspace = np.empty(max_frames * channels, dtype=np.float32)
+        self._finite_workspace = np.empty(max_frames * channels, dtype=np.bool_)
         for stage in self._publication[0]:
             self._prepare_stage(stage, self._config)
         self.publish_controls()
@@ -237,6 +289,14 @@ class DspGraph:
         for stage in self._publication[0]:
             stage.reset()
             self._applied_epochs[id(stage)] = self._reset_epochs.get(id(stage), 0)
+        self._applied_bypass_epoch = self._bypass_request[1]
+        self._committed_latency_frames = 0
+        # Some processors implement reset by publishing a fresh generation
+        # (not mutating the callback-owned history). Previously captured
+        # snapshot closures would keep invoking the *old* generation after
+        # seek, allowing the previous track's EQ FIR tail to replay.
+        # reset() is permitted only after the callback/device has stopped.
+        self.publish_controls()
 
     def clear_degradation(self) -> None:
         """重設所有級的歷史後解除降級。
@@ -259,17 +319,21 @@ class DspGraph:
         先把輸入複製到 prepare 時配置的工作區。只有所有 stage 成功才提交回
         呼 buffer；任何一級出錯或容量不足都保持原樣送出並永久降級。
         """
-        if self._bypass or self._degraded:
+        bypass, bypass_epoch = self._bypass_request
+        if bypass or self._degraded:
+            self._committed_latency_frames = 0
             return
-        stages, epochs, processors = self._publication  # 級聯、epoch、控制一起讀取
+        stages, epochs, processors, timings = self._publication
         if not stages:
+            self._committed_latency_frames = 0
             return
 
         if buf.size == 0:
             return
 
         workspace = self._workspace
-        if workspace is None:
+        finite = self._finite_workspace
+        if workspace is None or finite is None:
             self._mark_degraded("DSP graph has no prepared workspace")
             return
         if buf.size > workspace.size:
@@ -287,15 +351,25 @@ class DspGraph:
         working = workspace[: buf.size]
         try:
             np.copyto(working, buf)
+            reentry = bypass_epoch != self._applied_bypass_epoch
             for stage, epoch, processor in zip(stages, epochs, processors, strict=True):
                 key = id(stage)
-                if self._applied_epochs.get(key, 0) != epoch:
-                    stage.reset()
+                if reentry or self._applied_epochs.get(key, 0) != epoch:
+                    # Callback-owned state may be cleared here without
+                    # republishing its UI-side parameter generation. EQ's
+                    # reset() intentionally only publishes a future reset,
+                    # which cannot be seen by this block's captured closure.
+                    getattr(stage, "reset_for_callback", stage.reset)()
                     self._applied_epochs[key] = epoch
                 if processor is None:
                     stage.process(working)
                 else:
                     processor(working)
+            # A stage may be individually non-finite even with finite input.
+            # Reject the whole graph transaction instead of committing NaNs.
+            np.isfinite(working, out=finite[: buf.size])
+            if not bool(finite[: buf.size].all()):
+                raise ValueError("DSP stage produced non-finite samples")
         # 這裡故意攔下所有 Exception。整個模組存在的理由就是「不讓任何東西
         # 逃到回呼外面」—— 逃出去的下場是產生器結束、播放靜靜停住。
         except Exception as exc:
@@ -303,9 +377,15 @@ class DspGraph:
             return
 
         np.copyto(buf, working)
+        self._applied_bypass_epoch = bypass_epoch
+        self._committed_latency_frames = sum(
+            captured[0] if captured is not None else stage.latency_frames
+            for stage, captured in zip(stages, timings, strict=True)
+        )
 
     def _mark_degraded(self, reason: str) -> None:
         """記下回呼故障；先發布診斷資料，再讓其他執行緒看到降級旗標。"""
         self._reason = reason
         self._pending_reason = reason
         self._degraded = True
+        self._committed_latency_frames = 0

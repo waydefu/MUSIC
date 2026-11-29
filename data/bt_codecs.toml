@@ -10,40 +10,40 @@
 #       不是停用就是零筆，且都不含編碼欄位
 #
 # 因此 A2DP 編碼一律標示為「推定」，推定方式：
-#     裝置支援的編碼  ∩  本機 Windows + 藍牙晶片實際支援的編碼  →  取優先序最高者
+#     裝置支援的編碼 ∩ Windows 版本支援的候選 → 優先序最高者。
+#     這不是實際 negotiated codec，並且不包含未識別的驅動與協定能力。
 #
-# 相對地，HFP 的編碼是「推導」而非推定 —— 端點格式與編碼是一對一關係。
+# HFP PCM sample rate 只能作為線索，不能視為實際 negotiated codec。
 #
 # 維護方式：新增機型或廠商只要改這個檔案，不必動任何程式碼。
 
 [meta]
-version = 1
-# 協商時通常由高到低勝出
-priority = ["aptX Adaptive", "aptX HD", "LDAC", "aptX", "AAC", "SBC"]
+version = 2
+# Microsoft Classic Audio 官方優先序。Adaptive 需要額外查核硬體能力。
+priority = ["aptX Adaptive", "AAC", "aptX", "SBC"]
 
 # ---------------------------------------------------------------------------
 # Windows 原生支援的 A2DP 編碼
 #
-# 依據 Microsoft Learn《Bluetooth accessory guidelines — Bluetooth Classic audio》：
-#   「Windows supports the mandatory low-complexity Sub-band codec (SBC) along with
-#     the low-complexity Advanced Audio Codec (AAC LC) and Qualcomm aptX codecs.」
+# 依據 Microsoft Learn《Bluetooth Classic audio》（2024-11-14 更新）：
+# https://learn.microsoft.com/en-us/windows-hardware/drivers/bluetooth/bluetooth-classic-audio
+# Windows 10：aptX Classic、SBC；Windows 11 21H2 起另有 AAC；
+# Windows 11 24H2 起只有**部分相容 Qualcomm radio/driver 的裝置**支援 aptX Adaptive。
+# 只憑 radio USB VID 不能確定此能力，故不列入可明確推定的 host 集合。
 #
-# LDAC、aptX HD、aptX Adaptive 均非 Windows 原生支援，需第三方 A2DP 驅動。
-# 這就是為什麼一支支援 LDAC 的耳機接上 Windows 後多半只跑 AAC 或 SBC。
+# LDAC、aptX HD 不是上述內建 codec 表的一部分；第三方驅動可能改變能力。
 # ---------------------------------------------------------------------------
 
 [windows]
 # SBC 是 A2DP 強制編碼，任何版本都有
-base = ["SBC"]
+base = ["SBC", "aptX"]
 
 [[windows.tier]]
 min_build = 22000
 codecs = ["AAC"]
 label = "Windows 11 支援 AAC LC"
 
-# aptX 需要 Qualcomm 藍牙晶片搭配廠商驅動，不是所有機器都有
-[windows.radio_dependent]
-aptX = "qualcomm"
+# aptX Adaptive 24H2 有相容硬體限制，沒有足夠的公開偵測能力時保留未知。
 
 # ---------------------------------------------------------------------------
 # 本機藍牙晶片（依 USB Vendor ID 比對）
@@ -151,8 +151,8 @@ name = "Sony WF-1000XM 系列"
 codecs = ["LDAC", "AAC", "SBC"]
 
 # ---------------------------------------------------------------------------
-# HFP（通話模式）的編碼由端點格式唯一推導，不需要推定。
-# 依 HFP 1.8 §5.7.4 與 HFP 1.9 超寬頻。
+# HFP（通話模式）的 PCM 取樣率是候選線索，不足以證明協商編碼。
+# Windows 11 共用端點可能重取樣；以下只能作低信心推定。
 # ---------------------------------------------------------------------------
 
 [[hfp]]

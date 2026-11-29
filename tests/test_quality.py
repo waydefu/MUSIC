@@ -215,7 +215,7 @@ def test_engine_matching_the_endpoint_stays_quiet() -> None:
     assert not any("與輸出端點" in warning for warning in report.warnings)
 
 
-def test_fake_lossless_warning_quotes_the_measured_cutoff() -> None:
+def test_bandwidth_only_never_proves_lossy_to_lossless() -> None:
     rolloff = classify_rolloff(16000.0, lossless_container=True, source_sample_rate=44100)
     report = build_report(
         track=_flac(),
@@ -224,7 +224,9 @@ def test_fake_lossless_warning_quotes_the_measured_cutoff() -> None:
         codec=PCM_CODEC,
         rolloff=rolloff,
     )
-    assert any("轉檔" in warning and "16.0 kHz" in warning for warning in report.warnings)
+    assert not any("轉檔" in warning for warning in report.warnings)
+    assert "16.0 kHz" in _labels(report)["量測"]
+    assert report.stars == 5
 
 
 def test_minor_clipping_is_tolerated() -> None:
@@ -326,7 +328,8 @@ def test_no_track_does_not_crash() -> None:
     )
     assert _labels(report)["來源"] == "尚未載入曲目"
     assert _labels(report)["輸出"] == "找不到輸出裝置"
-    assert report.stars >= 1
+    assert report.stars == 0  # 無來源、引擎、端點與量測，不能報 5/5。
+    assert any("尚未載入" in stage.detail for stage in report.stages)
 
 
 def test_measurement_stage_says_insufficient_before_enough_samples() -> None:

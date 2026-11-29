@@ -72,6 +72,9 @@ _WAVE_FORMAT_IEEE_FLOAT = 0x0003
 _WAVE_FORMAT_EXTENSIBLE = 0xFFFE
 #: KSDATAFORMAT_SUBTYPE_IEEE_FLOAT 的 Data1
 _SUBTYPE_IEEE_FLOAT = 3
+_SUBTYPE_PCM = 1
+# The last 12 bytes of KSDATAFORMAT_SUBTYPE_PCM/IEEE_FLOAT's GUID.
+_PCM_SUBTYPE_TAIL = bytes.fromhex("00001000800000aa00389b71")
 
 
 # ---------------------------------------------------------------- 結構
@@ -150,11 +153,16 @@ def _com_apartment() -> Iterator[None]:
     """確保這條執行緒有 COM。
 
     Qt 主執行緒通常已經初始化過（拖放需要 OLE），這時 ``CoInitializeEx``
-    會回 ``S_FALSE``；若對方用了不同的執行緒模型則回 ``RPC_E_CHANGED_MODE``，
-    兩種情況都代表「已經有 COM 可用」，直接沿用即可，也不該去 Uninitialize。
+    會回 ``S_FALSE``；若對方用了不同的執行緒模型則回 ``RPC_E_CHANGED_MODE``。
+    ``S_FALSE`` 仍是本次成功的初始化，必須配對一次 ``CoUninitialize``；
+    ``RPC_E_CHANGED_MODE`` 代表不能重新初始化，不能 uninitialize 別人的 COM。
     """
     result = _ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
-    owns = result >= 0 and result != 1
+    if result < 0 and result != _RPC_E_CHANGED_MODE:
+        raise OSError(f"CoInitializeEx failed: 0x{result & 0xFFFFFFFF:08X}")
+    # S_FALSE is still a successful COM initialization. Every successful
+    # CoInitializeEx call must be matched by precisely one CoUninitialize.
+    owns = result >= 0
     try:
         yield
     finally:
@@ -211,17 +219,40 @@ def parse_wave_format(data: bytes) -> AudioFormat | None:
     for offset in (0, 8):
         if len(data) < offset + 18:
             continue
-        tag, channels, rate, _avg, _block, bits, _cb = struct.unpack_from("<HHIIHHH", data, offset)
+        tag, channels, rate, average, block, bits, cb_size = struct.unpack_from(
+            "<HHIIHHH", data, offset
+        )
         if tag not in (_WAVE_FORMAT_PCM, _WAVE_FORMAT_IEEE_FLOAT, _WAVE_FORMAT_EXTENSIBLE):
             continue
+        if len(data) < offset + 18 + cb_size:
+            continue
+        # WAVEFORMATEX specifies a *container* width. The extensible header
+        # separately reports the number of valid bits. Reject incomplete or
+        # inconsistent formats instead of inventing a measured bit depth.
         if not 1 <= channels <= 32 or not 4000 <= rate <= 768000:
             continue
-
+        if bits not in (8, 16, 24, 32, 64):
+            continue
+        if block != channels * bits // 8 or average != rate * block:
+            continue
         is_float = tag == _WAVE_FORMAT_IEEE_FLOAT
-        if tag == _WAVE_FORMAT_EXTENSIBLE and len(data) >= offset + 40:
-            (subformat_data1,) = struct.unpack_from("<I", data, offset + 24)
+        valid_bits = bits
+        if tag == _WAVE_FORMAT_EXTENSIBLE:
+            if cb_size < 22 or len(data) < offset + 40:
+                continue
+            valid_bits = struct.unpack_from("<H", data, offset + 18)[0]
+            subformat = data[offset + 24 : offset + 40]
+            if subformat[4:] != _PCM_SUBTYPE_TAIL:
+                continue
+            subformat_data1 = int.from_bytes(subformat[:4], "little")
+            if subformat_data1 not in (_SUBTYPE_PCM, _SUBTYPE_IEEE_FLOAT):
+                continue
             is_float = subformat_data1 == _SUBTYPE_IEEE_FLOAT
-        return AudioFormat(rate, channels, bits, is_float)
+        elif tag == _WAVE_FORMAT_IEEE_FLOAT and bits not in (32, 64):
+            continue
+        if not 1 <= valid_bits <= bits:
+            continue
+        return AudioFormat(rate, channels, valid_bits, is_float)
     return None
 
 
@@ -256,7 +287,7 @@ def _mix_format(device: c_void_p) -> AudioFormat | None:
 
 
 def classify_transport(enumerator: str, name: str) -> TransportKind:
-    """由 enumerator 判定傳輸型態。這是 100% 可靠的實測值，不是推測。"""
+    """Conservatively classify known enumerators; unknown is not wired."""
     upper = enumerator.upper()
     if upper == _BLUETOOTH_HFP_ENUMERATOR:
         return TransportKind.BLUETOOTH_HFP
@@ -267,11 +298,11 @@ def classify_transport(enumerator: str, name: str) -> TransportKind:
             if strip_hfp_suffix(name) != name.strip()
             else TransportKind.BLUETOOTH_A2DP
         )
-    if not enumerator:
-        return TransportKind.UNKNOWN
-    # 非藍牙 enumerator（USB / HDAUDIO / INTELAUDIO / SWD…）一律歸為未經藍牙壓縮。
-    # 這裡宣稱的只是「沒走藍牙」，而這點由 enumerator 就足以確定。
-    return TransportKind.WIRED
+    if upper in {"USB", "HDAUDIO", "INTELAUDIO", "HDMI", "PCI"}:
+        return TransportKind.WIRED
+    # SWD, virtual, network, new Bluetooth LE stacks and third-party drivers
+    # cannot be declared lossless solely because they are not BTHENUM.
+    return TransportKind.UNKNOWN
 
 
 # ---------------------------------------------------------------- 端點讀取
@@ -344,12 +375,14 @@ def _query() -> EndpointSnapshot:
     if not enumerator.value:
         return EndpointSnapshot()
 
-    bluetooth = scan_bluetooth_devices()
     try:
-        return EndpointSnapshot(
-            default=_query_default(enumerator, bluetooth),
-            active=_query_active(enumerator, bluetooth),
-        )
+        bluetooth = scan_bluetooth_devices()
+        active = _query_active(enumerator, bluetooth)
+        default = _query_default(enumerator, bluetooth)
+        # The OS can change the default while the two COM calls run. Only
+        # publish a default represented by the same active-device snapshot.
+        selected = next((item for item in active if default and item.id == default.id), None)
+        return EndpointSnapshot(default=selected, active=active)
     finally:
         _release(enumerator)
 

@@ -48,7 +48,7 @@ Item {
             }
         }
 
-        Text {
+        Text { textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: Strings.appName
             color: "white"
@@ -57,7 +57,7 @@ Item {
             font.weight: Font.DemiBold
         }
 
-        Text {
+        Text { textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: Strings.appSubtitle
             color: Qt.rgba(1, 1, 1, 0.42)
@@ -72,7 +72,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
 
-        Text {
+        Text { textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             visible: root.showFps
             text: root.fps.toFixed(0) + " fps"
@@ -83,13 +83,29 @@ Item {
 
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter
+            activeFocusOnTab: true
+            property bool consumesPlayerShortcuts: true
+            Accessible.role: Accessible.Button
+            Accessible.name: Strings.qualityPreset + "：" + root.presetLabel
+            Accessible.onPressAction: root.presetCycled()
+            Keys.onShortcutOverride: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Space)
+                    event.accepted = true
+            }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                    if (!event.isAutoRepeat)
+                        root.presetCycled()
+                    event.accepted = true
+                }
+            }
             width: label.width + 18
             height: 22
             radius: 11
             color: Qt.rgba(1, 1, 1, presetHover.hovered ? 0.16 : 0.08)
             Behavior on color { ColorAnimation { duration: Motion.hover } }
 
-            Text {
+            Text { textFormat: Text.PlainText
                 id: label
                 anchors.centerIn: parent
                 text: root.presetLabel

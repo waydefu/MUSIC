@@ -13,9 +13,11 @@ import importlib.metadata
 import json
 import math
 import random
+import re
 import subprocess
 import sys
 import time
+import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -714,6 +716,35 @@ def source_media_info(path: Path) -> dict[str, Any]:
     return dict(first)
 
 
+def verify_listener_package(directory: Path, archive: Path) -> None:
+    """確認公開聽測包只有匿名 WAV 與無答案 manifest，不讀入私人報告。"""
+    if directory.is_symlink() or not directory.is_dir():
+        raise RuntimeError("聽者包來源必須是真實資料夾")
+    entries = list(directory.iterdir())
+    if any(path.is_symlink() or not path.is_file() for path in entries):
+        # Path.is_file() follows symlinks: links could otherwise point into
+        # the coordinator's private answer files despite benign public names.
+        raise RuntimeError("聽者包不得包含連結或非普通檔案")
+    names = sorted(path.name for path in entries)
+    public_wav = sorted(name for name in names if name.endswith(".wav"))
+    if not public_wav or names != sorted([*public_wav, "listener_manifest.json"]):
+        raise RuntimeError("聽者包包含非白名單檔案，禁止交付")
+    for name in public_wav:
+        if re.fullmatch(r"sample_[0-9]{2,}\.wav", name) is None:
+            raise RuntimeError("未匿名的素材不得進聽者包")
+    data = (directory / "listener_manifest.json").read_text(encoding="utf-8")
+    for secret in ("answer", "arm", "seed", "source", "current_full", "decomposition"):
+        if secret in data.lower():
+            raise RuntimeError("聽者 manifest 含答案線索")
+    with zipfile.ZipFile(archive, mode="x", compression=zipfile.ZIP_STORED) as bundle:
+        for name in names:
+            bundle.write(directory / name, arcname=name)
+    with zipfile.ZipFile(archive) as bundle:
+        if sorted(bundle.namelist()) != names:
+            archive.unlink(missing_ok=True)
+            raise RuntimeError("公開壓縮包內容不符合白名單")
+
+
 def run(args: argparse.Namespace) -> Path:
     r3 = getattr(args, "matrix", "baseline") == "r3"
     arms = R3_ARMS if r3 else ARMS
@@ -800,19 +831,24 @@ def run(args: argparse.Namespace) -> Path:
     ):
         raise RuntimeError("固定增益後 LUFS spread > 0.1；不匯出")
     destination.mkdir(parents=True, exist_ok=False)
+    # 只交付 listener.zip 或 listener/；根目錄與私人子目錄的答案不可分享。
+    listener = destination / "listener"
+    listener.mkdir()
+    private = destination / "private"
+    private.mkdir()
     normal_by_name = {row["arm"]: row for row in normal_rows}
     for arm_name, envelope in normal_envelopes.items():
-        gain_path = destination / f"normal_limiter_gain_{arm_name}.npy"
+        gain_path = private / f"normal_limiter_gain_{arm_name}.npy"
         with gain_path.open("xb") as stream:
             np.save(stream, envelope, allow_pickle=False)
-        normal_by_name[arm_name]["limiter_gain_envelope_file"] = gain_path.name
+        normal_by_name[arm_name]["limiter_gain_envelope_file"] = f"private/{gain_path.name}"
         normal_by_name[arm_name]["limiter_gain_envelope_sha256"] = sha(gain_path)
 
     answer_map: dict[str, str] = {}
     diagnostics = []
     for number, index in enumerate(order, start=1):
-        name = f"sample_{number:02d}.wav" if args.seed is not None else f"{arms[index].name}.wav"
-        path = destination / name
+        name = f"sample_{number:02d}.wav"
+        path = listener / name
         write_wav(exports[index], path, args.rate)
         # 24-bit 量化之後再 decode／回量，不能只用浮點輸出推論交付 WAV。
         final, _, _ = decode_context(
@@ -910,13 +946,13 @@ def run(args: argparse.Namespace) -> Path:
             "No real device, QML, driver or authoritative callback performance measurement.",
         ],
     }
-    (destination / "diagnostics.json").write_text(
+    (private / "diagnostics.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
     )
-    (destination / "answer_map.json").write_text(
+    (private / "answer_map.json").write_text(
         json.dumps(answer_map, indent=2) + "\n", encoding="utf-8"
     )
-    (destination / "listener_manifest.json").write_text(
+    (listener / "listener_manifest.json").write_text(
         json.dumps(
             {
                 "samples": list(answer_map),
@@ -933,7 +969,8 @@ def run(args: argparse.Namespace) -> Path:
         + "\n",
         encoding="utf-8",
     )
-    return destination / "diagnostics.json"
+    verify_listener_package(listener, destination / "listener.zip")
+    return private / "diagnostics.json"
 
 
 def main() -> None:

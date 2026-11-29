@@ -440,6 +440,15 @@ FALLBACK_HUE_COUNT: Final = 360
 
 AUDIO_EXTENSIONS: Final = frozenset({".mp3", ".flac", ".wav", ".ogg", ".oga"})
 LYRICS_EXTENSION: Final = ".lrc"
+# 外部 LRC 的 offset 非可信資料；避免巨型整數後續轉 float 溢位。
+MAX_LRC_OFFSET_MS: Final = 86_400_000
+# 外部封面、歌詞屬於不可信媒體附屬資料；限制進入 UI 記憶體的上限。
+MAX_COVER_CACHE_BYTES: Final = 16 * 1024 * 1024
+MAX_LRC_BYTES: Final = 5 * 1024 * 1024
+MAX_CONFIG_BYTES: Final = 32 * 1024 * 1024
+MAX_LIBRARY_CACHE_BYTES: Final = 128 * 1024 * 1024
+METADATA_DRAIN_MAX_BATCHES: Final = 4
+MAX_WINDOW_DIMENSION: Final = 16_384
 #: 掃描時每累積這麼多首才發一次訊號，避免 signal 風暴。
 SCAN_BATCH_SIZE: Final = 50
 

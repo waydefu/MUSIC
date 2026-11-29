@@ -135,6 +135,11 @@ def _bandpass_kernel(
         f = cutoff / sample_rate
         return np.asarray(2.0 * f * np.sinc(2.0 * f * n), dtype=np.float64)
 
+    # Do not design an impossible passband above Nyquist at 8/16 kHz. The
+    # unclamped sinc aliases into an unintended band at those device rates.
+    high_hz = min(high_hz, sample_rate * 0.5)
+    if low_hz >= high_hz:
+        return np.zeros(taps, dtype=np.float64)
     kernel = sinc_lowpass(high_hz) - sinc_lowpass(low_hz)
     kernel *= np.hamming(taps)
     return np.asarray(kernel, dtype=np.float64)
@@ -173,6 +178,9 @@ class EarlyReflections:
         # 兩條合成核心（和／差）。None 代表走立體聲交叉餵送那條路。
         self._binaural_kernels: Kernels | None = None
         self._binaural_tail: npt.NDArray[np.float64] | None = None
+        self._mode_epoch = 0
+        self._applied_mode_epoch = 0
+        self._renderer_publication: tuple[Kernels | None, int] = (None, 0)
 
         # 工作 buffer 一律在 prepare 配好（dsp_graph 契約規則 2）。
         self._summed: npt.NDArray[np.float64] = np.zeros((0, 2))
@@ -215,6 +223,7 @@ class EarlyReflections:
         if bool(value) == self._binaural:
             return
         self._binaural = bool(value)
+        self._mode_epoch += 1
         self._build_binaural_kernels()
 
     @property
@@ -258,6 +267,7 @@ class EarlyReflections:
             # 交叉餵送與左右牆都需要兩聲道。單聲道沒有「側牆」可言。
             self._line = None
             self._binaural_kernels = None
+            self._renderer_publication = (None, self._mode_epoch)
             return
 
         self._delays = tuple(int(ms * sample_rate / 1000.0) for ms in REFLECTION_TAP_MS)
@@ -298,6 +308,7 @@ class EarlyReflections:
         if not self._binaural or self._sample_rate <= 0 or self._kernel.size == 0:
             self._binaural_kernels = None
             self._hrtf_measured = False
+            self._renderer_publication = (None, self._mode_epoch)
             return
 
         size = scaled_fft_size(REFLECTION_HRTF_FFT_SIZE, self._sample_rate)
@@ -345,6 +356,7 @@ class EarlyReflections:
             np.fft.rfft(kernel_sum * scale, self._nfft),
             np.fft.rfft(kernel_diff * scale, self._nfft),
         )
+        self._renderer_publication = (self._binaural_kernels, self._mode_epoch)
 
     def reset(self) -> None:
         """換歌或 seek 時清掉延遲線，否則會聽到上一段的殘留反射。"""
@@ -365,11 +377,38 @@ class EarlyReflections:
         """
         return 0
 
+    @property
+    def tail_frames(self) -> int:
+        """Maximum delay plus active finite convolution history, absent feedback."""
+        if not self.active or not self._delays:
+            return 0
+        taps = self._hrtf_taps if self._renderer_publication[0] is not None else self._kernel.size
+        return max(self._delays) + taps - 1
+
     def snapshot_process(self) -> Callable[[FloatArray], None]:
-        return partial(self._process_snapshot, self._amount_request, self._binaural_kernels)
+        return partial(
+            self._process_renderer_snapshot, self._amount_request, self._renderer_publication
+        )
 
     def process(self, buf: FloatArray) -> None:
-        self._process_snapshot(self._amount_request, self._binaural_kernels, buf)
+        self._process_renderer_snapshot(self._amount_request, self._renderer_publication, buf)
+
+    def _process_renderer_snapshot(
+        self,
+        request: tuple[float, int],
+        renderer: tuple[Kernels | None, int],
+        buf: FloatArray,
+    ) -> None:
+        binaural, mode_epoch = renderer
+        if mode_epoch != self._applied_mode_epoch:
+            # A dormant renderer must not replay its frozen FIR tail when it
+            # becomes active again. Keep the common input delay line intact.
+            if self._tail is not None:
+                self._tail.fill(0.0)
+            if self._binaural_tail is not None:
+                self._binaural_tail.fill(0.0)
+            self._applied_mode_epoch = mode_epoch
+        self._process_snapshot(request, binaural, buf)
 
     def _process_snapshot(
         self, request: tuple[float, int], binaural: Kernels | None, buf: FloatArray

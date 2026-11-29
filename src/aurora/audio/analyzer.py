@@ -1,16 +1,18 @@
 """即時分析：環形緩衝 + 頻譜 + 音質量測。
 
 分工的理由：FFT 很貴，放進音訊回呼會造成斷續。所以回呼執行緒只做一次
-memcpy 把單聲道樣本寫進環形緩衝，其餘全部由 UI 執行緒每幀取用。
+memcpy 把交錯 PCM 寫進環形緩衝，其餘全部由 UI 執行緒每幀取用。
+回呼不等待 UI snapshot lock：爭用只丟棄分析副本，不丟播放 PCM。
 
 緩衝滿一圈時舊資料會被覆寫。以 UI 60 Hz 的節奏與一秒的容量來說，
 要落後 60 幀才會掉樣本 —— 而即使真的掉了，頻譜截止與響度都是統計量，
-少數樣本不影響結論。
+掉樣本是顯式不完整證據，不能把缺口前後的 clipping 連段或 FFT 窗接在一起。
 """
 
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 
 import numpy as np
 import numpy.typing as npt
@@ -35,13 +37,21 @@ class RingBuffer:
         self._data = np.zeros(capacity, dtype=np.float32)
         self._capacity = capacity
         self._written = 0
+        self._available = 0
+        # 單一 writer 擁有尚未登記的缺口；只有拿到 lock 時才將其合併到 cursor。
+        self._pending_dropped = 0
         self._lock = threading.Lock()
 
     @property
     def written(self) -> int:
         """自建立以來寫入的總樣本數，也是讀取端的游標基準。"""
         with self._lock:
-            return self._written
+            return self._written + self._pending_dropped
+
+    @property
+    def pending_dropped(self) -> int:
+        with self._lock:
+            return self._pending_dropped
 
     def write(self, samples: FloatArray) -> None:
         """由音訊回呼呼叫。只做取模與複製，不做分析。"""
@@ -51,7 +61,16 @@ class RingBuffer:
         total = int(samples.size)
         skipped = max(0, total - self._capacity)
         chunk = samples[skipped:]
-        with self._lock:
+        # UI 可能正在複製一整圈或被 OS 暫停；不得把這個等待傳到音訊裝置。
+        if not self._lock.acquire(blocking=False):
+            self._pending_dropped += total
+            return
+        try:
+            if self._pending_dropped:
+                self._written += self._pending_dropped
+                self._pending_dropped = 0
+                # 絕對 cursor 跨過缺口，但可回讀的樣本只能來自缺口後。
+                self._available = 0
             # oversized write 仍要讓絕對 cursor 前進完整輸入長度；儲存位置
             # 對應被保留下來的最後一圈，而不是假裝前面的樣本沒存在過。
             start = (self._written + skipped) % self._capacity
@@ -63,10 +82,13 @@ class RingBuffer:
                 self._data[start:] = chunk[:split]
                 self._data[: end - self._capacity] = chunk[split:]
             self._written += total
+            self._available = min(self._available + total, self._capacity)
+        finally:
+            self._lock.release()
 
     def _copy_latest_locked(self, count: int, written: int) -> FloatArray:
         """在已持有鎖時，複製截至 written 的最後 count 個樣本。"""
-        available = min(count, written, self._capacity)
+        available = min(count, self._available)
         if available <= 0:
             return np.zeros(0, dtype=np.float32)
         start = (written - available) % self._capacity
@@ -86,20 +108,26 @@ class RingBuffer:
         padded[count - view.size :] = view
         return padded
 
-    def read_since(self, cursor: int) -> tuple[FloatArray, int]:
-        """原子取得 cursor 之後的新樣本與對應的新 cursor。
+    def snapshot(
+        self, cursor: int, latest_count: int
+    ) -> tuple[FloatArray, int, int, FloatArray]:
+        """同一 lock 下取新樣本、已提交 cursor、遺漏樣本數與即時視窗。
 
-        written、視窗範圍與資料 copy 都在同一次 lock 內決定，避免 writer
-        插在先讀 cursor、再 latest 的中間，造成新資料提早混入、之後又重複。
-        落後超過容量時只回最後一圈，但 cursor 仍前進到真實 written 位置。
+        cursor 是絕對的輸入位置。爭用及覆寫造成的缺口只回最後一段
+        連續樣本；不把缺口前後的 PCM 當成相鄰。尚未遇到下一個成功
+        write 的缺口由 pending_dropped 另行回報。
         """
         with self._lock:
             written = self._written
-            pending = written - cursor
-            if pending <= 0:
-                return np.zeros(0, dtype=np.float32), written
-            count = min(pending, self._capacity)
-            return self._copy_latest_locked(count, written), written
+            pending = max(0, written - cursor)
+            count = min(pending, self._available)
+            fresh = self._copy_latest_locked(count, written)
+            view = self._copy_latest_locked(latest_count, written)
+            return fresh, max(cursor, written), pending - count, view
+
+    def read_since(self, cursor: int) -> tuple[FloatArray, int]:
+        fresh, cursor, _, _ = self.snapshot(cursor, 0)
+        return fresh, cursor
 
 
 class Analyzer:
@@ -111,15 +139,14 @@ class Analyzer:
     def _setup(self, sample_rate: int, channels: int) -> None:
         self._sample_rate = sample_rate
         self._channels = channels
-        self._ring = RingBuffer(int(sample_rate * _BUFFER_SECONDS))
+        # 同一份交錯 snapshot 同時服務品質量測與畫面，免去 callback downmix
+        # 的配置、兩份 lock 的爭用與不同步。容量與 writer 均保持整框。
+        self._ring = RingBuffer(int(sample_rate * _BUFFER_SECONDS) * channels)
         self._cursor = 0
-        # 電表另外吃一份交錯的原始樣本：削波與峰值是每個聲道各自的性質，
-        # 單聲道混音會把單邊撞頂藏起來（見 LevelMeter 的 docstring）。
-        self._level_ring = RingBuffer(int(sample_rate * _BUFFER_SECONDS) * channels)
-        self._level_cursor = 0
+        self._missed_samples = 0
 
         self._spectrum = SpectrumProcessor(sample_rate)
-        self._rolloff = RolloffAnalyzer(sample_rate)
+        self._rolloff = RolloffAnalyzer(sample_rate, channels=channels)
         self._levels = LevelMeter()
         self._onset = OnsetDetector(sample_rate)
         self._onset_latch = 0.0
@@ -132,25 +159,35 @@ class Analyzer:
     # ------------------------------------------------------- 音訊執行緒
 
     def push_interleaved(self, samples: FloatArray) -> None:
-        """由音訊回呼呼叫。只混單聲道與寫緩衝，不做 FFT。"""
-        self._ring.write(mix_to_mono(samples, self._channels))
-        self._level_ring.write(samples)
+        """由音訊回呼呼叫。只寫完整交錯 PCM 框，不做 FFT。"""
+        usable = (samples.size // self._channels) * self._channels
+        if usable:
+            self._ring.write(samples[:usable])
 
     # ------------------------------------------------------- UI 執行緒
 
     def tick(self, dt: float) -> SpectrumFrame:
         """推進一個畫面幀。把累積的新樣本餵給慢速分析，再算出視覺化資料。"""
-        fresh, self._cursor = self._ring.read_since(self._cursor)
+        fresh, self._cursor, missed, window = self._ring.snapshot(
+            self._cursor, FFT_SIZE * self._channels
+        )
+        if missed:
+            self._missed_samples += missed
+            self._rolloff.discontinue()
+            self._levels.discontinue()
+            self._onset.reset()
+            self._onset_latch = 0.0
         if fresh.size:
             self._rolloff.feed(fresh)
-            if self._onset.feed(fresh):
+            self._levels.feed(fresh, self._channels)
+            if self._onset.feed(mix_to_mono(fresh, self._channels)):
                 self._onset_latch = _ONSET_LATCH_SEC
-        interleaved, self._level_cursor = self._level_ring.read_since(self._level_cursor)
-        if interleaved.size:
-            self._levels.feed(interleaved, self._channels)
 
         self._onset_latch = max(0.0, self._onset_latch - dt)
-        frame = self._spectrum.process(self._ring.latest(FFT_SIZE), dt)
+        mono = mix_to_mono(window, self._channels)
+        if mono.size < FFT_SIZE:
+            mono = np.pad(mono, (FFT_SIZE - mono.size, 0))
+        frame = self._spectrum.process(mono, dt)
         self._frame = SpectrumProcessor.with_onset(frame, self._onset_latch > 0.0)
         return self._frame
 
@@ -167,7 +204,10 @@ class Analyzer:
         return self._rolloff.result(lossless_container, source_sample_rate)
 
     def levels(self) -> LevelStats:
-        return self._levels.stats()
+        return replace(
+            self._levels.stats(),
+            missed_frames=(self._missed_samples + self._ring.pending_dropped) // self._channels,
+        )
 
     @property
     def analysed_frames(self) -> int:
@@ -184,7 +224,7 @@ class Analyzer:
         self._onset.reset()
         self._onset_latch = 0.0
         self._cursor = self._ring.written
-        self._level_cursor = self._level_ring.written
+        self._missed_samples = 0
 
     def reconfigure(self, sample_rate: int, channels: int) -> None:
         """輸出裝置換了取樣率時重建所有分析器。

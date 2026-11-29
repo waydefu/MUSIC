@@ -70,13 +70,14 @@ Item {
             }
         ]
 
-        scale: (root.playing ? 1.0 : 0.97)
+        scale: Motion.reduced ? 1.0
+            : ((root.playing ? 1.0 : 0.97)
                + root.energy * Motion.breathe
-               + root._punch * Motion.punch
+               + root._punch * Motion.punch)
 
         Behavior on scale {
             NumberAnimation {
-                duration: Motion.component
+                duration: Motion.reduced ? 0 : Motion.component
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Motion.standard
             }
@@ -248,9 +249,9 @@ Item {
     }
 
     Behavior on _tiltX {
-        NumberAnimation { duration: Motion.medium2; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Motion.transformDuration; easing.type: Easing.OutCubic }
     }
     Behavior on _tiltY {
-        NumberAnimation { duration: Motion.medium2; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Motion.transformDuration; easing.type: Easing.OutCubic }
     }
 }

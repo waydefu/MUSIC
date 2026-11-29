@@ -23,6 +23,7 @@ if sys.platform != "win32":  # pragma: no cover
 
 from aurora.core.btcodec import HostContext, RadioInfo, default_table, resolve_codec
 from aurora.core.models import EndpointSnapshot, TransportKind
+from aurora.platform_win import endpoint as endpoint_module
 from aurora.platform_win.btregistry import BluetoothDevice, match_company_id
 from aurora.platform_win.endpoint import classify_transport, parse_wave_format
 
@@ -95,11 +96,66 @@ def test_detects_ieee_float_format() -> None:
 def test_detects_float_subformat_inside_extensible() -> None:
     """EXTENSIBLE 的 wFormatTag 一律是 0xFFFE，真正的型別藏在 SubFormat GUID 裡。"""
     header = _waveformatex(0xFFFE, 2, 48000, 32, cb_size=22)
-    float_guid = struct.pack("<I", 3) + bytes.fromhex("0000100080000aa00389b71".rjust(24, "0"))
-    extension = struct.pack("<HI", 32, 3) + float_guid[:16]
+    # Canonical IEEE float KSDATAFORMAT_SUBTYPE_IEEE_FLOAT GUID (little-endian).
+    float_guid = bytes.fromhex("0300000000001000800000aa00389b71")
+    extension = struct.pack("<HI", 32, 3) + float_guid
     fmt = parse_wave_format(header + extension)
     assert fmt is not None
     assert fmt.is_float
+
+
+def test_extensible_uses_valid_bits_instead_of_container_bits() -> None:
+    header = _waveformatex(0xFFFE, 2, 48000, 32, cb_size=22)
+    pcm_subtype = bytes.fromhex("0100000000001000800000aa00389b71")
+    fmt = parse_wave_format(header + struct.pack("<HI", 24, 3) + pcm_subtype)
+    assert fmt is not None
+    assert (fmt.bits_per_sample, fmt.is_float) == (24, False)
+
+
+@pytest.mark.parametrize(
+    "bad", (
+        _waveformatex(0xFFFE, 2, 48000, 32, cb_size=22),
+        _waveformatex(0x0001, 2, 48000, 0),
+        _waveformatex(0xFFFE, 2, 48000, 32, cb_size=22)
+        + struct.pack("<HI", 32, 3)
+        + bytes.fromhex("03000000000010000000000000000000"),
+    ),
+)
+def test_rejects_malformed_or_unknown_wave_formats(bad: bytes) -> None:
+    assert parse_wave_format(bad) is None
+
+
+@pytest.mark.parametrize("result,expected_uninitializes", [(0, 1), (1, 1), (-2147417850, 0)])
+def test_com_initialization_is_balanced_even_on_s_false(
+    monkeypatch: pytest.MonkeyPatch, result: int, expected_uninitializes: int
+) -> None:
+    class FakeOle32:
+        uninitializes = 0
+
+        def CoInitializeEx(self, *args: object) -> int:
+            return result
+
+        def CoUninitialize(self) -> None:
+            self.uninitializes += 1
+
+    fake = FakeOle32()
+    monkeypatch.setattr(endpoint_module, "_ole32", fake)
+    with endpoint_module._com_apartment():
+        pass
+    assert fake.uninitializes == expected_uninitializes
+
+
+def test_failed_com_initialization_does_not_enter_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeOle32:
+        def CoInitializeEx(self, *args: object) -> int:
+            return -2147467259
+
+        def CoUninitialize(self) -> None:
+            pytest.fail("Failed initialization must not be uninitialized")
+
+    monkeypatch.setattr(endpoint_module, "_ole32", FakeOle32())
+    with pytest.raises(OSError), endpoint_module._com_apartment():
+        pass
 
 
 def test_rejects_garbage() -> None:
@@ -124,6 +180,8 @@ def test_enumerator_determines_transport() -> None:
     assert classify_transport("USB", "Dell WH3024 Headset") is TransportKind.WIRED
     assert classify_transport("HDAUDIO", "NVIDIA Output") is TransportKind.WIRED
     assert classify_transport("", "?") is TransportKind.UNKNOWN
+    assert classify_transport("SWD", "Virtual cable") is TransportKind.UNKNOWN
+    assert classify_transport("VIRTUAL", "Virtual cable") is TransportKind.UNKNOWN
 
 
 def test_unified_endpoint_falls_back_to_name() -> None:

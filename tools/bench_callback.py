@@ -81,6 +81,7 @@ class TimedEngine(AudioEngine):
         super().__init__(sample_rate)
         self._elapsed = np.zeros(capacity, dtype=np.float64)
         self._frames = np.zeros(capacity, dtype=np.int32)
+        self._returned = np.zeros(capacity, dtype=np.int32)
         self._count = 0
 
     @property
@@ -93,13 +94,28 @@ class TimedEngine(AudioEngine):
     def frames_per_call(self) -> npt.NDArray[np.int32]:
         return self._frames[: self._count]
 
-    def _process(self, frame: object) -> bytes:
+    def _process(
+        self,
+        frame: object,
+        *,
+        source_pcm: bool = True,
+        source_frames: int | None = None,
+        accounted_frames: int | None = None,
+    ) -> bytes:
         start = time.perf_counter()
-        out = super()._process(frame)
+        out = super()._process(
+            frame,
+            source_pcm=source_pcm,
+            source_frames=source_frames,
+            accounted_frames=accounted_frames,
+        )
         elapsed = time.perf_counter() - start
         if self._count < self._elapsed.size:
             self._elapsed[self._count] = elapsed
-            self._frames[self._count] = len(out) // 4 // 2  # float32 立體聲
+            self._frames[self._count] = (
+                self._callback_requested_frames or len(out) // 4 // 2
+            )  # pyminiaudio callback 的要求框數，不是尾音最後一塊的實際框數
+            self._returned[self._count] = len(out) // 4 // 2
             self._count += 1
         return out
 
@@ -124,13 +140,20 @@ def _report(
     pressure: Pressure | None,
 ) -> int:
     """印出結果，並依章程 §6.3 的預算判定是否超標。回傳 process exit code。"""
+    if samples_ms.size == 0 or frames.size != samples_ms.size or np.any(frames <= 0):
+        print("Invalid benchmark samples / requested frame counts.", file=sys.stderr)
+        return 2
+    # 不同 callback framecount 各自有不同截止期限；不能把大塊的處理時間
+    # 除以全程最小 framecount。miniaudio 輸出末塊可以比 request 短。
+    per_call_deadline_ms = frames.astype(np.float64) / sample_rate * 1000.0
+    per_call_ratio = samples_ms / per_call_deadline_ms * 100.0
     unique = np.unique(frames)
     if unique.size == 1:
         frames_each = int(unique[0])
         deadline_ms = frames_each / sample_rate * 1000.0
         frame_note = f"{frames_each} frames"
     else:
-        # 回呼大小不固定時，用最小的那個算 deadline —— 最嚴格的情況。
+        # 混合大小只以分布表示，每塊各用自身的截止期限判定。
         frames_each = int(unique.min())
         deadline_ms = frames_each / sample_rate * 1000.0
         frame_note = f"{unique.min()}–{unique.max()} frames（以最小值計 deadline）"
@@ -145,7 +168,13 @@ def _report(
     print(f"  {'指標':<8} {'時間':>10}   {'佔 deadline':>12}")
     print(f"  {'-' * 8} {'-' * 10}   {'-' * 12}")
     for label, value in _percentiles(samples_ms):
-        print(f"  {label:<8} {value:>7.3f} ms   {value / deadline_ms * 100:>11.2f}%")
+        percentage = "—" if unique.size > 1 else f"{value / deadline_ms * 100:.2f}%"
+        print(f"  {label:<8} {value:>7.3f} ms   {percentage:>12}")
+    if unique.size > 1:
+        print(
+            f"  deadline 配對比例 p50={np.median(per_call_ratio):.2f}% "
+            f"p99={np.percentile(per_call_ratio, 99):.2f}% max={per_call_ratio.max():.2f}%"
+        )
 
     if pressure is not None:
         print()
@@ -168,13 +197,13 @@ def _report(
         return 0
 
     budget = [
-        ("mean", float(samples_ms.mean()), 10.0),
-        ("p99", float(np.percentile(samples_ms, 99)), 25.0),
-        ("max", float(samples_ms.max()), 50.0),
+        ("mean", float(per_call_ratio.mean()), 10.0),
+        ("p99", float(np.percentile(per_call_ratio, 99)), 25.0),
+        ("max", float(per_call_ratio.max()), 50.0),
     ]
     failed = False
     for label, value, limit in budget:
-        pct = value / deadline_ms * 100
+        pct = value
         mark = "OK  " if pct <= limit else "超標"
         if pct > limit:
             failed = True
@@ -264,9 +293,7 @@ def install_chain(engine: AudioEngine, chain: str, binaural: bool = False) -> No
         upmix = SpatialUpmix()
         upmix.binaural = binaural
         reflections = EarlyReflections()
-        engine.graph.set_stages(
-            (equalizer, upmix, reflections, Limiter(), OutputMeter())
-        )
+        engine.graph.set_stages((equalizer, upmix, reflections, Limiter(), OutputMeter()))
         equalizer.set_gains([EQ_GAIN_LIMIT_DB] * len(EQ_BAND_HZ))
         upmix.amount = 1.0
         reflections.amount = 1.0
@@ -309,8 +336,8 @@ def run_offline(
         if advanced == 0 and not engine.seek(0.0):
             break
 
-    if engine.count <= WARMUP_CALLBACKS:
-        print("樣本不足，可能是素材太短或載入失敗。", file=sys.stderr)
+    if engine.count < total:
+        print("有效樣本未達 requested callbacks；不出具驗收數字。", file=sys.stderr)
         return 2
 
     # 窗要夠大才問得出 gen0 —— CPython 的門檻是「配置減釋放 > 700」，
@@ -325,8 +352,8 @@ def run_offline(
         return 2
     engine.close()
     return _report(
-        engine.samples_ms()[WARMUP_CALLBACKS:],
-        engine.frames_per_call()[WARMUP_CALLBACKS:],
+        engine.samples_ms()[WARMUP_CALLBACKS:total],
+        engine.frames_per_call()[WARMUP_CALLBACKS:total],
         sample_rate,
         "offline",
         pressure,
@@ -361,13 +388,27 @@ def run_device(
     ui.timeout.connect(lambda: engine.analyzer.tick(dt))
     ui.start()
 
+    last_count = engine.count
+    last_progress_at = time.monotonic()
+    watchdog_stalled = False
+
     def poll() -> None:
+        nonlocal last_count, last_progress_at, watchdog_stalled
+        now = time.monotonic()
+        if engine.count > last_count:
+            last_count = engine.count
+            last_progress_at = now
+        if engine.take_transport_error() is not None or now - last_progress_at > 15.0:
+            watchdog_stalled = True
+            app.quit()
+            return
         if engine.graph.degraded:
             app.quit()
             return
-        if engine.take_finished():
-            engine.seek(0.0)
-            engine.play()
+        if engine.take_finished() and (not engine.seek(0.0) or not engine.play()):
+            watchdog_stalled = True
+            app.quit()
+            return
         if engine.count >= total:
             app.quit()
 
@@ -377,6 +418,10 @@ def run_device(
     watchdog.start()
 
     app.exec()
+    if watchdog_stalled:
+        print("音訊回呼無進度／解碼裝置失敗，benchmark 無效。", file=sys.stderr)
+        engine.close()
+        return 2
     if engine.graph.degraded:
         print(
             f"DSP graph 已降級，benchmark 無效：{engine.graph.degradation_reason}",
@@ -386,13 +431,13 @@ def run_device(
         return 2
     engine.close()
 
-    if engine.count <= WARMUP_CALLBACKS:
-        print("樣本不足。", file=sys.stderr)
+    if engine.count < total:
+        print("有效樣本不足；不出具驗收數字。", file=sys.stderr)
         return 2
 
     return _report(
-        engine.samples_ms()[WARMUP_CALLBACKS:],
-        engine.frames_per_call()[WARMUP_CALLBACKS:],
+        engine.samples_ms()[WARMUP_CALLBACKS:total],
+        engine.frames_per_call()[WARMUP_CALLBACKS:total],
         sample_rate,
         "device",
         None,  # 事件迴圈與 Qt 自己的配置會蓋掉訊號，這個模式不量配置
@@ -458,6 +503,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.set_defaults(mode="offline")
     options = parser.parse_args(argv)
+
+    if (
+        options.rate < 8000
+        or options.rate > 384000
+        or options.callbacks <= 0
+        or options.frames <= 0
+    ):
+        parser.error("rate 必須在 8000..384000，callbacks / frames 必須為正整數。")
 
     if not options.file.is_file():
         print(f"找不到素材：{options.file}", file=sys.stderr)

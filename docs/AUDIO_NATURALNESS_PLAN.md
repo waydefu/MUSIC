@@ -113,6 +113,21 @@ uv run python tools/probe_naturalness.py --in '原曲完整路徑.mp3' --out 'di
 
 本輪 baseline 仍使用 synthetic 以便無資料依賴重跑；不代表它就是使用者當時的即時 profile。measured profile 須顯式指定、核對檔案與授權，再另做矩陣。
 
+### 6.3 R3 盲測檔交付及答案隔離（已落地）
+
+工具在 `--out` 目錄下分隔兩種交付物：
+
+| 路徑 | 內容 | 授權流向 |
+| --- | --- | --- |
+| `listener.zip` | `listener_manifest.json` + `sample_01.wav` 等匿名 WAV（R3 為 16 組）；ZIP 項目白名單驗證 | **僅此壓縮檔交給盲測受試者** |
+| `listener/` | 上述檔案的未壓縮副本；manifest 只含匿名樣本 ID、取樣率、框數及一般播放指引 | 僅當壓縮檔不能使用時，獨立交付此資料夾 |
+| `private/answer_map.json` | seed、匿名 ID 到候選效果臂的映射 | **只限實驗協調者**；完成答卷與預註冊分析後再解盲 |
+| `private/diagnostics.json`、`private/normal_limiter_gain_*.npy` | 來源、參數、hash、響度與 gain-reduction 診斷，可能直接揭露效果臂 | **只限實驗協調者** |
+
+**絕不可把完整 `--out` 資料夾打包公開**；其中的 `private/` 會立即破盲，也不可把答案映射貼進受試者的說明或問卷。`listener.zip` 建立時由 `verify_listener_package()` 查驗 ZIP 白名單與 manifest，不包含 private 路徑；但工具無法防止人手把整個輸出目錄另行分享。
+
+例如 `--matrix r3 --seed 314159 --normal-level-diagnostics` 可重現同一匿名分配。無論是否提供 seed，公開檔名均為 `sample_##.wav`，**seed 只保留在私有答案映射**。若需要 ABX，應先由協調者另建隨機且留有私密正解的 A/B/X 配對，不能把主觀偏好票直接當作可辨識性 ABX 證據。R3 矩陣中的 LUFS、TP、gain reduction 和整體偏好是不同維度的證據；工具輸出不代表已完成使用者實際聽測或宣告自然度通過。
+
 ## 7. 聽感、數值與實機 gate
 
 ### 7.1 聽感 gate

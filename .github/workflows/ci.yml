@@ -74,6 +74,13 @@ jobs:
       - name: 同步相依
         run: uv sync --locked --dev
 
+      # Dependency audit must fail an existing required job as well. The
+      # separately named "Dependency audit" job is not currently required in
+      # main's remote ruleset; a successful Windows/macOS check must not be
+      # able to coexist with a failed vulnerability audit.
+      - name: Required locked dependency audit
+        run: uv audit --frozen
+
       - name: 判定 Windows 封裝 gate
         id: packaging
         if: github.event_name == 'pull_request'
@@ -84,7 +91,7 @@ jobs:
         run: |
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
           printf '%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock|aurora\.spec|tools/(build_exe|pyinstaller_gate)\.py|src/aurora/__init__\.py|src/aurora/__main__\.py|src/aurora/|packaging/|tools/make_release\.py|data/)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/|pyproject\.toml|uv\.lock|aurora(-macos)?\.spec|src/aurora/|packaging/|tools/|data/)'; then
             echo "required=true" >> "$GITHUB_OUTPUT"
             echo "Windows frozen bundle verification required."
           else
@@ -121,7 +128,7 @@ jobs:
         if: steps.fixtures.outputs.cache-hit != 'true'
         env:
           PYTHONUTF8: "1"
-        run: uv run python tools/make_test_audio.py
+        run: uv run --locked python tools/make_test_audio.py
 
       # 這一步是防「綠燈但其實沒測到」。素材不存在時相關測試是 skip 而不是
       # fail，所以少了素材整個套件會縮水卻依然全綠。寧可在這裡爆掉。
@@ -142,10 +149,10 @@ jobs:
       # ---------------------------------------------------------------- Gate
 
       - name: Ruff
-        run: uv run ruff check .
+        run: uv run --locked ruff check .
 
       - name: mypy
-        run: uv run mypy
+        run: uv run --locked mypy
 
       # -m "not audio" 排除會實際開啟音訊裝置的測試；runner 沒有音效卡。
       # -rs 讓 skip 的原因出現在 log 裡 —— 大量 skip 是套件縮水的徵兆。
@@ -160,20 +167,48 @@ jobs:
       - name: QML 離屏載入
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run aurora --validate-qml
+        run: uv run --locked aurora --validate-qml
 
       - name: QML keyboard interaction
         env:
           QT_QPA_PLATFORM: offscreen
         run: uv run --locked python tools/check_qml_interactions.py
 
+      - name: Production Main QML interaction contract
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked python tools/check_qml_app_interactions.py
+
+      - name: QML shader source and precompiled QSB parity
+        run: uv run --locked python tools/check_shader_integrity.py
+
+      - name: Windows PowerShell installer syntax (no installation)
+        shell: pwsh
+        run: |
+          foreach ($script in @('packaging/install.ps1', 'packaging/uninstall.ps1')) {
+            $tokens = $null
+            $problems = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $script).Path, [ref]$tokens, [ref]$problems)
+            if ($problems.Count) {
+              $problems | ForEach-Object { Write-Error "${script}: $_" }
+              exit 1
+            }
+          }
+
       # 封裝敏感 PR 必須在真正 frozen 的 EXE 內再驗一次 QML、platform adapter、
       # 必要 DLL/CFFI 模組與禁止的 Qt 贅重內容。這不是每個 PR 都跑的昂貴 gate。
       - name: Windows frozen bundle 驗證
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.packaging.outputs.required == 'true'
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run python tools/build_exe.py --verify
+        run: uv run --locked python tools/build_exe.py --verify
+
+      - name: Windows final ZIP and installer format gate
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked python tools/make_release.py --skip-build
 
   macos:
     name: macOS
@@ -199,6 +234,9 @@ jobs:
       - name: 同步相依
         run: uv sync --locked --dev
 
+      - name: Required locked dependency audit
+        run: uv audit --frozen
+
       - name: 判定 macOS 封裝 gate
         id: packaging
         if: github.event_name == 'pull_request'
@@ -209,7 +247,7 @@ jobs:
         run: |
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
           printf '%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock|aurora-macos\.spec|tools/(build_app|pyinstaller_gate)\.py|src/aurora/__init__\.py|src/aurora/__main__\.py|src/aurora/core/paths\.py|src/aurora/platform/|src/aurora/qml/|data/)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/|pyproject\.toml|uv\.lock|aurora(-macos)?\.spec|src/aurora/|packaging/|tools/|data/)'; then
             echo "required=true" >> "$GITHUB_OUTPUT"
             echo "macOS frozen bundle verification required."
           else
@@ -236,7 +274,7 @@ jobs:
         if: steps.fixtures.outputs.cache-hit != 'true'
         env:
           PYTHONUTF8: "1"
-        run: uv run python tools/make_test_audio.py
+        run: uv run --locked python tools/make_test_audio.py
 
       - name: 確認素材齊全
         run: |
@@ -252,7 +290,7 @@ jobs:
           echo "素材齊全。"
 
       - name: Ruff
-        run: uv run ruff check .
+        run: uv run --locked ruff check .
 
       # platform_win/ 是 Windows 專屬程式碼，在 macOS 上型別檢查它沒有意義：
       # typeshed 把 winreg 與 ctypes.wintypes 標成 win32 專屬，這裡會冒出
@@ -265,7 +303,7 @@ jobs:
       #
       # Windows job 那邊照常做完整檢查（37 檔），這裡是 32 檔。
       - name: mypy
-        run: uv run mypy --exclude 'platform_win' --follow-imports=silent
+        run: uv run --locked mypy --exclude 'platform_win' --follow-imports=silent
 
       # test_endpoint.py 整檔會依 skipif 跳過（Windows 專屬），這是預期的。
       # 真正要看的是 core/ library/ audio/ 與 platform 契約在 macOS 上都綠。
@@ -281,13 +319,21 @@ jobs:
       - name: QML 離屏載入
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run aurora --validate-qml
+        run: uv run --locked aurora --validate-qml
 
       - name: QML keyboard interaction
         env:
           QT_QPA_PLATFORM: offscreen
         run: uv run --locked python tools/check_qml_interactions.py
 
+      - name: Production Main QML interaction contract
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked python tools/check_qml_app_interactions.py
+
+      - name: QML shader source and precompiled QSB parity
+        run: uv run --locked python tools/check_shader_integrity.py
+
       - name: macOS frozen bundle 驗證
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.packaging.outputs.required == 'true'
-        run: uv run python tools/build_app.py --verify
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
+        run: uv run --locked python tools/build_app.py --verify

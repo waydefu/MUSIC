@@ -36,6 +36,11 @@ class PlatformAdapter(Protocol):
         """給診斷與音質面板顯示用的平台名稱。"""
         ...
 
+    @property
+    def supports_file_associations(self) -> bool:
+        """Whether this platform implements AURORA file-type registration."""
+        ...
+
     # ------------------------------------------------------------ 系統偏好
 
     def system_animations_enabled(self) -> bool:
@@ -80,6 +85,10 @@ class NullAdapter:
     @property
     def name(self) -> str:
         return "未知平台"
+
+    @property
+    def supports_file_associations(self) -> bool:
+        return False
 
     def system_animations_enabled(self) -> bool:
         # 查不到就假設要動畫。這是多數使用者的預期，而且關掉動畫的人

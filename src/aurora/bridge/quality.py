@@ -150,8 +150,12 @@ class QualityController(QObject):
         device_changed = (previous is None) != (current is None) or (
             previous is not None and current is not None and previous.id != current.id
         )
-        if device_changed and current is not None:
-            self.deviceChanged.emit(current.friendly_name)
+        if device_changed:
+            # 更換輸出裝置/無線接收器後，原先的 radio/OS 能力快照
+            # 可能已過時。只有裝置身份變化才重查，避免每次輪詢讀登錄檔。
+            self._context = adapter().host_context(self._table)
+            if current is not None:
+                self.deviceChanged.emit(current.friendly_name)
 
         self._sync_output_rate(current)
 

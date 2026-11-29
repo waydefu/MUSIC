@@ -146,17 +146,18 @@ def test_analyzer_ignores_silent_blocks() -> None:
     assert analyzer.frames == 0
 
 
-def test_fake_lossless_is_flagged() -> None:
-    """副檔名是 FLAC，但頻譜在 16kHz 就斷掉 → 幾乎確定是 MP3 轉檔。"""
+def test_bandwidth_alone_does_not_claim_transcode() -> None:
+    """帶寬不足可能是原生 band-limited 錄音，不能推測有損歷史。"""
     result = classify_rolloff(16000.0, lossless_container=True, source_sample_rate=44100)
-    assert result.suspected_transcode
-    assert result.estimated_kbps == 128
+    assert not result.suspected_transcode
+    assert result.estimated_kbps is None
+    assert "非編碼證明" in result.label
 
 
 def test_genuine_lossless_is_not_flagged() -> None:
     result = classify_rolloff(21800.0, lossless_container=True, source_sample_rate=44100)
     assert not result.suspected_transcode
-    assert result.label == "無損／透明"
+    assert "頻寬量測" in result.label
 
 
 def test_lossy_container_is_never_flagged_as_transcode() -> None:
@@ -188,7 +189,7 @@ def test_engine_downsampling_makes_the_measurement_inconclusive() -> None:
     )
     assert result.analysis_limited
     assert result.estimated_kbps is None
-    assert "無法推估" in result.label
+    assert "限制" in result.label
 
 
 def test_genuine_lossless_is_not_accused_when_the_engine_downsamples() -> None:
@@ -212,7 +213,7 @@ def test_content_well_below_the_analysis_ceiling_is_still_judged() -> None:
         analysis_sample_rate=24000,
     )
     assert not result.analysis_limited
-    assert result.estimated_kbps == 96
+    assert result.estimated_kbps is None
 
 
 def test_hi_res_source_on_a_48k_engine_is_still_called_lossless() -> None:
@@ -227,8 +228,8 @@ def test_hi_res_source_on_a_48k_engine_is_still_called_lossless() -> None:
         source_sample_rate=96000,
         analysis_sample_rate=48000,
     )
-    assert not result.analysis_limited
-    assert result.label == "無損／透明"
+    assert result.analysis_limited
+    assert "限制" in result.label
     assert not result.suspected_transcode
 
 
@@ -243,7 +244,7 @@ def test_analysis_rate_at_or_above_source_changes_nothing() -> None:
     assert guarded == classify_rolloff(
         16000.0, lossless_container=True, source_sample_rate=44100
     )
-    assert guarded.suspected_transcode
+    assert not guarded.suspected_transcode
 
 
 def test_analyzer_reports_its_own_ceiling_not_the_source_quality() -> None:

@@ -17,6 +17,34 @@ Item {
     signal seekRequested(real fraction)
 
     implicitHeight: 28
+    activeFocusOnTab: enabled && visible && duration > 0
+    property bool consumesPlayerShortcuts: true
+    Accessible.role: Accessible.Slider
+    Accessible.name: Strings.playbackPosition
+    Accessible.description: root._clock(root.progress * root.duration)
+                            + " / " + root._clock(root.duration)
+    Accessible.onIncreaseAction: root._seekBy(5)
+    Accessible.onDecreaseAction: root._seekBy(-5)
+
+    function _seekBy(seconds) {
+        if (root.duration > 0)
+            root.seekRequested(Math.max(0, Math.min(1,
+                                root.progress + seconds / root.duration)));
+    }
+
+    Keys.onShortcutOverride: function(event) {
+        if (event.key === Qt.Key_Left || event.key === Qt.Key_Right ||
+            event.key === Qt.Key_Home || event.key === Qt.Key_End)
+            event.accepted = true;
+    }
+    Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Left) root._seekBy(-5);
+        else if (event.key === Qt.Key_Right) root._seekBy(5);
+        else if (event.key === Qt.Key_Home) root.seekRequested(0);
+        else if (event.key === Qt.Key_End) root.seekRequested(1);
+        else return;
+        event.accepted = true;
+    }
 
     readonly property real _hoverFraction:
         Math.max(0, Math.min(1, (hover.point.position.x - track.x) / track.width))
@@ -68,6 +96,16 @@ Item {
         }
     }
 
+    Rectangle {
+        anchors.fill: track
+        anchors.margins: -5
+        radius: height / 2
+        color: "transparent"
+        border.color: root.accent
+        border.width: 2
+        visible: root.activeFocus
+    }
+
     // 把手：發光圓點
     Rectangle {
         id: knob
@@ -84,7 +122,7 @@ Item {
         }
         Behavior on scale {
             NumberAnimation {
-                duration: Motion.press
+                duration: Motion.reduced ? 0 : Motion.press
                 easing.type: Easing.OutBack
                 easing.overshoot: Motion.overshoot
             }

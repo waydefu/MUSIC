@@ -25,14 +25,16 @@ Item {
         searchInput.text = "";
     }
 
-    visible: opacity > 0.01
+    enabled: open
+    visible: open || opacity > 0.01
     opacity: open ? 1.0 : 0.0
-    x: open ? 0 : parent.width * 0.08 * Motion.travel
+    property real slide: open ? 0 : parent.width * 0.08 * Motion.travel
+    transform: Translate { x: root.slide }
 
     Behavior on opacity { NumberAnimation { duration: Motion.panel } }
-    Behavior on x {
+    Behavior on slide {
         NumberAnimation {
-            duration: Motion.panel
+            duration: Motion.reduced ? 0 : Motion.panel
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Motion.emphasizedDecelerate
         }
@@ -42,7 +44,7 @@ Item {
         anchors.fill: parent
         tint: root.accent
 
-        Text {
+        Text { textFormat: Text.PlainText
             id: header
             anchors.top: parent.top
             anchors.left: parent.left
@@ -67,7 +69,7 @@ Item {
             onClicked: root.backRequested()
         }
 
-        Text {
+        Text { textFormat: Text.PlainText
             anchors.verticalCenter: header.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 18
@@ -89,13 +91,15 @@ Item {
             border.width: searchInput.activeFocus ? 1 : 0
             border.color: root.accent
             HoverHandler { cursorShape: Qt.IBeamCursor }
-            Text {
+            Text { textFormat: Text.PlainText
                 anchors.left: parent.left; anchors.leftMargin: 11
                 anchors.verticalCenter: parent.verticalCenter
                 text: "⌕"; color: root.accent; font.pixelSize: 19 * Appearance.fontScale
             }
             TextInput {
                 id: searchInput
+                property bool consumesPlayerShortcuts: true
+                property bool isTextEditing: true
                 anchors.left: parent.left; anchors.leftMargin: 35
                 anchors.right: clearSearch.left; anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
@@ -105,17 +109,41 @@ Item {
                     if (text.length > 0) { text = ""; event.accepted = true; }
                 }
             }
-            Text {
+            Text { textFormat: Text.PlainText
                 anchors.left: searchInput.left; anchors.verticalCenter: parent.verticalCenter
                 visible: searchInput.text.length === 0
                 text: "搜尋歌曲、演出者或專輯"
                 color: Qt.rgba(1, 1, 1, 0.34); font.pixelSize: 12 * Appearance.fontScale
             }
-            Text {
+            Text { textFormat: Text.PlainText
                 id: clearSearch
                 anchors.right: parent.right; anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
                 visible: searchInput.text.length > 0
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -3
+                    radius: 4
+                    color: "transparent"
+                    border.color: root.accent
+                    border.width: 2
+                    visible: parent.activeFocus
+                }
+                activeFocusOnTab: root.open && visible
+                property bool consumesPlayerShortcuts: true
+                Accessible.role: Accessible.Button
+                Accessible.name: Strings.clearSearch
+                Accessible.onPressAction: searchInput.text = ""
+                Keys.onShortcutOverride: (event) => {
+                    if (event.key === Qt.Key_Space || event.key === Qt.Key_Return)
+                        event.accepted = true
+                }
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Space || event.key === Qt.Key_Return) {
+                        if (!event.isAutoRepeat) searchInput.text = ""
+                        event.accepted = true
+                    }
+                }
                 text: "×"; color: Qt.rgba(1, 1, 1, 0.65); font.pixelSize: 18 * Appearance.fontScale
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: searchInput.text = "" }
@@ -127,13 +155,13 @@ Item {
             anchors.centerIn: parent
             spacing: 8
             visible: list.count === 0
-            Text {
+            Text { textFormat: Text.PlainText
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: Strings.emptyPlaylist
                 color: Qt.rgba(1, 1, 1, 0.55)
                 font.pixelSize: (15) * Appearance.fontScale
             }
-            Text {
+            Text { textFormat: Text.PlainText
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: Strings.emptyPlaylistHint
                 color: Qt.rgba(1, 1, 1, 0.3)
@@ -169,6 +197,26 @@ Item {
 
                 width: list.width
                 height: 52
+                activeFocusOnTab: root.open
+                property bool consumesPlayerShortcuts: true
+                Accessible.role: Accessible.ListItem
+                Accessible.name: row.title + " — " + row.artist
+                Accessible.onPressAction: root.activated(row.index)
+                Keys.onShortcutOverride: (event) => {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Space
+                        || event.key === Qt.Key_Delete)
+                        event.accepted = true
+                }
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                        if (!event.isAutoRepeat)
+                            root.activated(row.index)
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Delete) {
+                        root.removed(row.index)
+                        event.accepted = true
+                    }
+                }
 
                 // 逐項錯開淡入
                 opacity: 0
@@ -242,10 +290,10 @@ Item {
                     spacing: 2
 
                     Behavior on anchors.leftMargin {
-                        NumberAnimation { duration: Motion.hover }
+                        NumberAnimation { duration: Motion.reduced ? 0 : Motion.hover }
                     }
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         width: parent.width
                         text: row.title
                         color: row.isCurrent ? root.accent : "white"
@@ -254,7 +302,7 @@ Item {
                         elide: Text.ElideRight
                         Behavior on color { ColorAnimation { duration: Motion.hover } }
                     }
-                    Text {
+                    Text { textFormat: Text.PlainText
                         width: parent.width
                         text: row.artist
                         color: Qt.rgba(1, 1, 1, 0.42)
@@ -275,7 +323,7 @@ Item {
                         visible: row.lossless
                         width: 34; height: 16; radius: 8
                         color: Qt.rgba(1, 1, 1, 0.10)
-                        Text {
+                        Text { textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: "無損"
                             color: Qt.rgba(1, 1, 1, 0.6)
@@ -283,7 +331,7 @@ Item {
                         }
                     }
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: row.duration
                         color: Qt.rgba(1, 1, 1, 0.42)
@@ -294,7 +342,7 @@ Item {
 
                     IconButton {
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: hover.hovered
+                        visible: hover.hovered || row.activeFocus
                         icon: "close"
                         flat: true
                         width: 26; height: 26; iconScale: 0.6

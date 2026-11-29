@@ -24,7 +24,7 @@ Item {
     clip: true
     implicitHeight: label.implicitHeight
 
-    Text {
+    Text { textFormat: Text.PlainText
         id: label
         text: root.text
         color: root.color

@@ -24,14 +24,16 @@ Item {
     readonly property var labels: controller ? controller.bandLabels : []
     readonly property real limit: controller ? controller.gainLimit : 12
 
-    visible: opacity > 0.01
+    enabled: open
+    visible: open || opacity > 0.01
     opacity: open ? 1.0 : 0.0
-    x: open ? 0 : parent.width * 0.08 * Motion.travel
+    property real slide: open ? 0 : parent.width * 0.08 * Motion.travel
+    transform: Translate { x: root.slide }
 
     Behavior on opacity { NumberAnimation { duration: Motion.panel } }
-    Behavior on x {
+    Behavior on slide {
         NumberAnimation {
-            duration: Motion.panel
+            duration: Motion.reduced ? 0 : Motion.panel
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Motion.emphasizedDecelerate
         }
@@ -41,7 +43,7 @@ Item {
         anchors.fill: parent
         tint: root.accent
 
-        Text {
+        Text { textFormat: Text.PlainText
             id: header
             anchors.top: parent.top
             anchors.left: parent.left
@@ -53,7 +55,7 @@ Item {
             font.weight: Font.DemiBold
         }
 
-        Text {
+        Text { textFormat: Text.PlainText
             id: latencyBadge
             anchors.top: parent.top
             anchors.right: parent.right
@@ -91,7 +93,7 @@ Item {
                     width: parent.width
                     height: 30
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: Strings.equalizer
@@ -105,9 +107,34 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 12
 
-                        Text {
+                        Text { textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             text: Strings.resetEq
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                radius: 4
+                                color: "transparent"
+                                border.color: root.accent
+                                border.width: 2
+                                visible: parent.activeFocus
+                            }
+                            activeFocusOnTab: root.open
+                            property bool consumesPlayerShortcuts: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: Strings.resetEq
+                            Accessible.onPressAction: if (root.controller) root.controller.resetEq()
+                            Keys.onShortcutOverride: (event) => {
+                                if (event.key === Qt.Key_Space || event.key === Qt.Key_Return)
+                                    event.accepted = true
+                            }
+                            Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_Space || event.key === Qt.Key_Return) {
+                                    if (!event.isAutoRepeat && root.controller)
+                                        root.controller.resetEq()
+                                    event.accepted = true
+                                }
+                            }
                             color: resetHover.hovered ? root.accent : Qt.rgba(1, 1, 1, 0.6)
                             font.pixelSize: 13 * Appearance.fontScale
                             HoverHandler { id: resetHover; cursorShape: Qt.PointingHandCursor }
@@ -117,6 +144,8 @@ Item {
                         }
 
                         Switch {
+                        property bool consumesPlayerShortcuts: true
+                            Accessible.name: Strings.equalizer
                             anchors.verticalCenter: parent.verticalCenter
                             checked: root.controller ? root.controller.eqEnabled : false
                             onToggled: if (root.controller) root.controller.setEqEnabled(checked)
@@ -148,6 +177,8 @@ Item {
                             height: bandRow.height
 
                             Slider {
+                                property bool consumesPlayerShortcuts: true
+                                Accessible.name: Strings.equalizer + " " + modelData
                                 id: bandSlider
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 anchors.top: parent.top
@@ -165,6 +196,15 @@ Item {
                                 value: index < root.gains.length ? root.gains[index] : 0
 
                                 onMoved: if (root.controller) root.controller.setBandGain(index, value)
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 8
+                                    color: "transparent"
+                                    border.color: root.accent
+                                    border.width: 2
+                                    visible: bandSlider.activeFocus
+                                }
 
                                 // 自訂軌道與旋鈕。Basic 樣式的預設旋鈕在十根並排時
                                 // 幾乎會互相碰到，行程也看不出來。
@@ -215,7 +255,7 @@ Item {
                                 }
                             }
 
-                            Text {
+                            Text { textFormat: Text.PlainText
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 anchors.top: bandSlider.bottom
                                 anchors.topMargin: 4
@@ -224,7 +264,7 @@ Item {
                                 font.pixelSize: 12 * Appearance.fontScale
                             }
 
-                            Text {
+                            Text { textFormat: Text.PlainText
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 anchors.bottom: parent.bottom
                                 text: (bandSlider.value >= 0 ? "+" : "") + bandSlider.value.toFixed(0)
@@ -243,13 +283,13 @@ Item {
                     height: headroomText.implicitHeight
                     visible: root.controller && root.controller.headroomDb < -0.05
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.left: parent.left
                         text: Strings.headroom
                         color: Qt.rgba(1, 1, 1, 0.6)
                         font.pixelSize: 12.5 * Appearance.fontScale
                     }
-                    Text {
+                    Text { textFormat: Text.PlainText
                         id: headroomText
                         anchors.right: parent.right
                         text: (root.controller ? root.controller.headroomDb.toFixed(1) : "0") + " dB"
@@ -259,7 +299,7 @@ Item {
                     }
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     text: Strings.equalizerHint
                     color: Qt.rgba(1, 1, 1, 0.42)
@@ -279,7 +319,7 @@ Item {
                     width: parent.width
                     height: 30
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: Strings.spatial
@@ -287,7 +327,7 @@ Item {
                         font.pixelSize: 15 * Appearance.fontScale
                         font.weight: Font.DemiBold
                     }
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         text: Math.round(spatialSlider.value * 100) + "%"
@@ -298,6 +338,7 @@ Item {
                 }
 
                 Slider {
+                    property bool consumesPlayerShortcuts: true
                     id: spatialSlider
                     width: parent.width
                     from: 0.0
@@ -308,7 +349,7 @@ Item {
                     onMoved: if (root.controller) root.controller.setSpatialAmount(value)
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     text: Strings.spatialHint
                     color: Qt.rgba(1, 1, 1, 0.42)
@@ -327,7 +368,7 @@ Item {
 
                     Behavior on opacity { NumberAnimation { duration: Motion.panel } }
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: Strings.binaural
@@ -336,6 +377,7 @@ Item {
                     }
 
                     Switch {
+                        property bool consumesPlayerShortcuts: true
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         checked: root.controller ? root.controller.binauralEnabled : false
@@ -343,7 +385,7 @@ Item {
                     }
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     text: Strings.binauralHint
                     color: Qt.rgba(1, 1, 1, 0.42)
@@ -361,7 +403,7 @@ Item {
                            && root.controller.hrtfProfiles.length > 1)
                         : false
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: Strings.hrtfProfile
@@ -388,7 +430,7 @@ Item {
                     }
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     visible: root.controller
                         ? (root.controller.binauralEnabled
@@ -407,14 +449,14 @@ Item {
                     height: 30
                     visible: root.controller ? root.controller.binauralEnabled : false
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: Strings.hrtfAccuracy
                         color: "white"
                         font.pixelSize: 13.5 * Appearance.fontScale
                     }
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         text: Math.round(accuracySlider.value * 100) + "%"
@@ -425,6 +467,7 @@ Item {
                 }
 
                 Slider {
+                    property bool consumesPlayerShortcuts: true
                     id: accuracySlider
                     width: parent.width
                     visible: root.controller ? root.controller.binauralEnabled : false
@@ -440,7 +483,7 @@ Item {
                         root.controller.setHrtfAccuracy(value)
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     visible: root.controller ? root.controller.binauralEnabled : false
                     text: Strings.hrtfAccuracyHint
@@ -451,7 +494,7 @@ Item {
 
                 // 合成模型與實測資料的差別要照實講。合成的沒有耳廓、前後
                 // 分不出來，冒充完成品只會讓人以為功能壞了。
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     visible: root.controller ? root.controller.binauralEnabled : false
                     text: root.controller && root.controller.hrtfFallback
@@ -465,7 +508,7 @@ Item {
                     wrapMode: Text.WordWrap
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     width: parent.width
                     visible: root.controller ? root.controller.limiterEngaged : false
                     text: Strings.limiterEngaged

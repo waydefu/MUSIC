@@ -225,6 +225,7 @@ class SpatialUpmix:
         # 待處理緩衝要容得下「一次最大回呼 + 一個未滿的視窗」。
         self._pending = np.zeros((max_frames + fft_size, 2))
         self._pending_len = 0
+        self._discard_first_hop = True
         # STFT 每 hop 重用工作區；FFT out 自 NumPy 2.0 起支援。
         self._windowed = np.empty((fft_size, 2), dtype=np.float64)
         self._mid_time = np.empty(fft_size, dtype=np.float64)
@@ -374,7 +375,12 @@ class SpatialUpmix:
         self.reset()
 
     def reset(self) -> None:
-        self._pending_len = 0
+        # Seed the *preceding* half-window with zeros. The old implementation
+        # started at the first real sample, whose sqrt-Hann weight is zero;
+        # this discarded the track's initial transient rather than delaying it.
+        self._pending[: self._hop] = 0.0
+        self._pending_len = self._hop
+        self._discard_first_hop = True
         self._overlap.fill(0.0)
         # 預填一整個視窗的靜音。不能用 self.latency_frames —— reset() 會在
         # prepare() 裡被呼叫，那時 amount 還沒設，屬性會回 0。
@@ -399,6 +405,11 @@ class SpatialUpmix:
         amount=0 時沒有處理，也就沒有延遲。
         """
         return 0 if not self.active else self._fft
+
+    @property
+    def tail_frames(self) -> int:
+        """Conservative STFT window memory after the last input frame."""
+        return self._fft if self.active else 0
 
     def snapshot_process(self) -> Callable[[FloatArray], None]:
         return partial(self._process_snapshot, self._amount_request, self._binaural_state)
@@ -483,15 +494,21 @@ class SpatialUpmix:
         self._synth_time *= self._window[:, None]
         self._overlap += self._synth_time
 
-        # 輸出佇列：先把已消費的部分往前壓實，再附加新的一個 hop。
-        if self._emit_head + self._emit_len + self._hop > self._emitted.shape[0]:
-            self._emitted[: self._emit_len] = self._emitted[
-                self._emit_head : self._emit_head + self._emit_len
-            ]
-            self._emit_head = 0
-        tail = self._emit_head + self._emit_len
-        self._emitted[tail : tail + self._hop] = self._overlap[: self._hop]
-        self._emit_len += self._hop
+        # The first hop belongs to negative source time (pre-roll), not to the
+        # audible track. Discard only its output, retaining its overlap so the
+        # first *real* half-window is reconstructed by both windows.
+        if self._discard_first_hop:
+            self._discard_first_hop = False
+        else:
+            # 輸出佇列：先把已消費的部分往前壓實，再附加新的一個 hop。
+            if self._emit_head + self._emit_len + self._hop > self._emitted.shape[0]:
+                self._emitted[: self._emit_len] = self._emitted[
+                    self._emit_head : self._emit_head + self._emit_len
+                ]
+                self._emit_head = 0
+            tail = self._emit_head + self._emit_len
+            self._emitted[tail : tail + self._hop] = self._overlap[: self._hop]
+            self._emit_len += self._hop
 
         # overlap 就地左移並把尾巴清零，取代 concatenate。
         self._overlap[: -self._hop] = self._overlap[self._hop :]
