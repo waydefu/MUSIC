@@ -1,32 +1,34 @@
 # AURORA 目前狀態
 
-更新：2026-11-24  
+更新：2026-11-29
 本頁是**專案目前狀態與下一步的唯一權威入口**。歷史設計、實驗過程與舊交接保留在 `PROJECT_PLAN.md`；需要知道「現在做到哪、接下來做什麼」時，以本頁為準。
 
 ## 目前基線
 
-- 主分支：`main`；最新治理／依賴整理基線 `1cf71b7`（PR #48）
+- 本輪受審主分支基線：`main` @ `6ed0c32`（PR #58 已合併）；本輪稽核為文件交付，未修改音訊或 UI 行為。
 - 正式 Release：`v0.2.0`；main 已領先正式版，尚未發布新安裝包
 - GitHub 治理：`main` 已啟用 `Protect main` ruleset
   - 必須經 Pull Request
-  - required checks：`Windows`、`macOS`
+  - required checks：`Windows`、`macOS`；`Dependency audit` 工作流有執行但尚不是 required check（2026-11-29 實查）
   - 必須與最新 main 同步
   - unresolved review conversation 不可合併
   - 禁止 force push、禁止刪除
-  - 無 bypass actor
+  - 既有保護規則不變；本輪實查未見 tag ruleset
 - QML gate：`--validate-qml` 遇到 QML runtime warning / binding error 會失敗；PR #44 已消除先前 macOS offscreen 的 `motion == null` TypeError 與 signal-handler deprecation
 
 ## 最新自動化品質基準
 
-2026-11-09，PR #48：
+2026-11-24，PR #58 最終 head `6995971` 的 [CI](https://github.com/waydefu/MUSIC/actions/runs/45347376210)（與合併 SHA 分列）：
 
 | Gate | Windows | macOS |
 |---|---:|---:|
 | Ruff | PASS | PASS |
 | mypy | 47 source files / 0 errors | 42 source files / 0 errors |
-| pytest | 646 passed / 2 skipped / 3 deselected | 622 passed / 1 skipped / 3 deselected |
+| pytest | 695 passed / 2 skipped / 3 deselected | 671 passed / 1 skipped / 3 deselected |
 | QML offscreen | PASS | PASS |
-| Frozen bundle | 封裝敏感 PR 條件式執行 | 封裝敏感 PR 條件式執行 |
+| Frozen bundle | PASS（實跑） | PASS（實跑） |
+| Core/audio branch-enabled coverage | 93% | 93% |
+| QML keyboard gate | PASS | PASS |
 
 封裝 gate 會在真正的 Windows EXE / macOS app bundle 中驗 QML、平台 adapter、必要內容與禁止的贅重依賴；installer、乾淨機 cold-start、實際出聲、GUI 外觀、callback 權威效能與主觀自然度仍需實機／人工證據。
 
@@ -55,6 +57,10 @@ Issue #43（單一聽者、單一曲目，屬 MANUAL-VERIFICATION-REQUIRED）目
 限制：目前只有 Paperman 的單人聽測；第二輪是 RMS 對齊而非 LUFS；缺少重複刺激與跨曲風驗證。
 
 ## 現在的下一步
+
+2026-11-29 六組技術稽核：[完整綜合報告與六個專題](audit-2026-11-29/README.md)。同一合併 SHA 的 Linux locked 測試 670 passed / 2 skipped / 3 audio deselected，core/audio coverage 93%；Ruff、mypy、QML offscreen、keyboard gate 與 uv audit 通過。此非正式支援平台驗收。
+
+**工程修補優先**：報告確認播放狀態、非有限 PCM、callback lock、DSP 起訖與旁路狀態、HRTF、持久化及 UI/端點等問題；另需修正測量／盲化可信度後重建 R3 基線。依報告 X01–X14 的依賴分批修補，**不得以此宣稱聽感改善**。R3 單因子研究方向仍保留，工具修補可並行；發版與產品預設修改仍 HOLD。
 
 ### P1 — R3 單因子拆解 SpatialUpmix
 
@@ -96,7 +102,7 @@ depth 驅動的 decomposition、僅環境聲加寬、乾訊號 HRTF、decomposit
 固定 makeup 在等 LUFS 交付時會被整段增益抵銷，故使用 unity 作對照。
 R3 不是獨立聲源分離評分，不把單一指標當自然度結論；需另行完成跨曲風盲聽。
 
-## 11/24 稽核修正（PR #58，未合併前不當成 main）
+## 11/24 稽核修正（PR #58，已合併至 6ed0c32）
 
 - 離線解碼首段、設定與 HRTF 異常資料、FFT 工作區重用、音訊回呼邊界 reset、
   介面鍵盤焦點與 HRTF 降級提示、case-sensitive 路徑修正。

@@ -232,10 +232,11 @@ macOS 的 mypy 要排除 Windows 專屬模組；以這行取代上面的 `uv run
 uv run mypy --exclude 'platform_win' --follow-imports=silent
 ```
 
-目前自動化品質基準（2026-11-09，PR #48）：
+最近一次雙平台驗證基準（2026-11-24，PR #58 最終 head `6995971`；詳見 [目前狀態](docs/CURRENT_STATUS.md)）：
 
-- Windows：Ruff 通過；mypy 47 個來源檔／0 errors；pytest 646 passed、2 skipped、3 deselected；QML 離屏載入通過。
-- macOS：Ruff 通過；mypy 42 個來源檔／0 errors；pytest 622 passed、1 skipped、3 deselected；QML 離屏載入通過。
+- Windows：Ruff 通過；mypy 47 個來源檔／0 errors；pytest 695 passed、2 skipped、3 deselected；QML 離屏載入通過。
+- macOS：Ruff 通過；mypy 42 個來源檔／0 errors；pytest 671 passed、1 skipped、3 deselected；QML 離屏載入通過。
+- 兩平台 core/audio branch-enabled coverage 為 93%，keyboard smoke 與 frozen bundle 驗證亦通過（僅代表該提交、非設備實測）。
 - `--validate-qml` 把 QQml runtime warning／binding error 視為失敗，不再只檢查 root object 是否載入。
 - 封裝敏感 PR 會在 required job 內額外建立 frozen bundle：Windows 執行 `tools/build_exe.py --verify`，macOS 執行 `tools/build_app.py --verify`。
 - installer、乾淨機 cold-start、GUI 外觀與實際播放仍需發行前人工驗收。
@@ -244,8 +245,7 @@ CI 蓋不到、只能在實機做的：實際出聲的音訊測試、GUI 外觀�
 以及 callback 效能的權威數字（`tools/bench_callback.py --device`）。
 
 測試素材由 `tools/make_test_audio.py` 產生到 `tests/_generated/`（需要 `ffmpeg`，
-不進版控）。**素材不存在時相關測試會 skip 而不是失敗** —— 此時 `pytest` 會顯示
-311 passed、56 skipped，那不是完整的套件。
+不進版控）。**素材不存在時相關測試會 skip 而不是失敗** —— 即使 pytest 結果為綠燈，也不是完整的套件。
 
 標記為 `audio` 的三個測試會實際開啟音訊裝置（預設會跑，`-m "not audio"` 可排除）。
 `platform_win` 的測試則以 `sys.platform` 判斷，非 Windows 環境自動跳過。
