@@ -17,7 +17,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from importlib.metadata import version as package_version
 from pathlib import Path
 
@@ -172,22 +171,18 @@ def verify_runs(seconds: float = 30.0) -> int:
         errors="replace",
     )
 
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            break
-        time.sleep(0.25)
-
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+    # Drain output *while* waiting: polling first and reading the pipe only
+    # afterwards can deadlock if QML diagnostics exceed the OS pipe capacity.
+    try:
+        output, _ = process.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        output, _ = process.communicate()
         print("[error] validation did not finish - the executable hung")
+        if output.strip():
+            print(output.strip())
         return 1
-
-    output = (process.stdout.read() if process.stdout else "").strip()
+    output = output.strip()
     if process.returncode == 0:
         print("QML loaded successfully inside the frozen build")
         return _verify_platform_adapter(output)

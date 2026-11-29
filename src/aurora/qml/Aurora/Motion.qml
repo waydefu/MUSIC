@@ -27,6 +27,8 @@ QtObject {
 
     /*! 位移類動畫的距離倍率。減少動態時歸零，元件不必各自寫 if。 */
     readonly property real travel: reduced ? 0.0 : 1.0
+    // 所有位移、縮放、旋轉都採這個值；減少動態時立即切換。
+    readonly property int transformDuration: reduced ? 0 : medium2
 
     // ---------------------------------------------------------------- 時長
 

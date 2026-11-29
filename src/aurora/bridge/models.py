@@ -8,6 +8,7 @@ QML 裡寫 ``spectrum.bars[index]`` 是 JavaScript 陣列取值，60fps × 64 �
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from PySide6.QtCore import (
@@ -99,6 +100,18 @@ class PlaylistModel(QAbstractListModel):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._tracks: list[Track] = []
+        self._rows_by_path: dict[str, list[int]] = {}
+
+    @staticmethod
+    def _path_key(path: str) -> str:
+        # 不做 casefold：磁碟上的 a.wav/A.WAV 在某些 volume 是不同的歌。
+        return os.path.normpath(os.path.abspath(path))
+
+    def _reindex(self) -> None:
+        rows: dict[str, list[int]] = {}
+        for index, track in enumerate(self._tracks):
+            rows.setdefault(self._path_key(track.path), []).append(index)
+        self._rows_by_path = rows
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _ROOT_INDEX) -> int:
         if parent.isValid():
@@ -110,15 +123,21 @@ class PlaylistModel(QAbstractListModel):
         if not 0 <= row < len(self._tracks):
             return None
         track = self._tracks[row]
-        return {
-            _PATH_ROLE: track.path,
-            _TITLE_ROLE: track.display_title,
-            _ARTIST_ROLE: track.display_artist,
-            _ALBUM_ROLE: track.album,
-            _DURATION_ROLE: _duration_text(track.duration_sec),
-            _COVER_ROLE: _file_url(track.cover_path),
-            _LOSSLESS_ROLE: track.lossless,
-        }.get(role)
+        if role == _PATH_ROLE:
+            return track.path
+        if role == _TITLE_ROLE:
+            return track.display_title
+        if role == _ARTIST_ROLE:
+            return track.display_artist
+        if role == _ALBUM_ROLE:
+            return track.album
+        if role == _DURATION_ROLE:
+            return _duration_text(track.duration_sec)
+        if role == _COVER_ROLE:
+            return _file_url(track.cover_path)
+        if role == _LOSSLESS_ROLE:
+            return track.lossless
+        return None
 
     def roleNames(self) -> dict[int, QByteArray]:
         return {
@@ -140,6 +159,7 @@ class PlaylistModel(QAbstractListModel):
     def replace(self, tracks: list[Track]) -> None:
         self.beginResetModel()
         self._tracks = list(tracks)
+        self._reindex()
         self.endResetModel()
 
     def append(self, tracks: list[Track]) -> None:
@@ -148,6 +168,8 @@ class PlaylistModel(QAbstractListModel):
         start = len(self._tracks)
         self.beginInsertRows(QModelIndex(), start, start + len(tracks) - 1)
         self._tracks.extend(tracks)
+        for offset, track in enumerate(tracks):
+            self._rows_by_path.setdefault(self._path_key(track.path), []).append(start + offset)
         self.endInsertRows()
 
     def remove_at(self, row: int) -> None:
@@ -155,6 +177,7 @@ class PlaylistModel(QAbstractListModel):
             return
         self.beginRemoveRows(QModelIndex(), row, row)
         del self._tracks[row]
+        self._reindex()
         self.endRemoveRows()
 
     def clear(self) -> None:
@@ -167,18 +190,19 @@ class PlaylistModel(QAbstractListModel):
         """原地補齊一列的 metadata，不重設模型或改變目前選取位置。"""
         if not 0 <= row < len(self._tracks):
             return False
+        previous = self._tracks[row]
         self._tracks[row] = track
+        if self._path_key(previous.path) != self._path_key(track.path):
+            self._reindex()
         changed = self.index(row, 0)
         self.dataChanged.emit(changed, changed, _TRACK_ROLES)
         return True
 
     def update_track(self, track: Track) -> tuple[int, ...]:
         """以路徑更新所有相符列，供背景 metadata 載入完成時使用。"""
-        target = track.path.casefold()
+        target = self._path_key(track.path)
         updated: list[int] = []
-        for row, current in enumerate(self._tracks):
-            if current.path.casefold() != target:
-                continue
+        for row in self._rows_by_path.get(target, ()):
             self._tracks[row] = track
             changed = self.index(row, 0)
             self.dataChanged.emit(changed, changed, _TRACK_ROLES)
@@ -186,11 +210,8 @@ class PlaylistModel(QAbstractListModel):
         return tuple(updated)
 
     def index_of(self, path: str) -> int:
-        lowered = path.lower()
-        for row, track in enumerate(self._tracks):
-            if track.path.lower() == lowered:
-                return row
-        return -1
+        rows = self._rows_by_path.get(self._path_key(path))
+        return rows[0] if rows else -1
 
 
 class PlaylistFilterProxy(QSortFilterProxyModel):

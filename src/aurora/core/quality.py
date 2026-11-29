@@ -9,7 +9,7 @@
     輸出  AirPods Pro · 藍牙 A2DP · 立體聲              ✓實測
     端點  48 kHz / 16-bit                                ✓實測
     編碼  AAC                                            ⓘ推定
-    量測  頻譜截止 20.8 kHz → 與無損相符                    ✓實測
+    量測  頻譜截止 20.8 kHz → 內容頻寬（非編碼證明）         ✓實測
 
 純邏輯，可對造出來的 EndpointInfo 直接斷言輸出內容。
 """
@@ -34,11 +34,22 @@ _PENALTY_HFP = 3
 _PENALTY_A2DP = 1
 _PENALTY_LOSSY_SOURCE = 1
 _PENALTY_RESAMPLE = 1
-_PENALTY_TRANSCODE = 1
 _PENALTY_CLIPPING = 1
 
-#: 削波樣本數超過這個值才扣分 —— 個位數的滿刻度樣本多半是母帶本來就這樣。
+#: 少量近滿刻度框可能是合法母帶；超過滿刻度的樣本則一律警示。
 _CLIPPING_TOLERANCE = 8
+
+def _has_clipping_risk(levels: LevelStats) -> bool:
+    """分清連續削波事件數、接近滿刻度框數與確定超滿刻度樣本數。
+
+    舊版測試/呼叫者可能只提供 clipped_runs；僅在缺少框總數時使用
+    舊指標作保守回退，實際 Analyzer 不再把單一長 run 當成一次樣本。
+    """
+    return bool(
+        levels.overrange_samples
+        or levels.hot_frames > _CLIPPING_TOLERANCE
+        or (levels.total_frames == 0 and levels.clipped_runs > _CLIPPING_TOLERANCE)
+    )
 
 
 def _source_stage(track: Track | None) -> ChainStage:
@@ -99,11 +110,18 @@ def _measurement_stage(rolloff: RolloffResult, levels: LevelStats | None) -> Cha
 
     detail = f"頻譜截止 {(rolloff.cutoff_hz or 0) / 1000:.1f} kHz → {rolloff.label}"
     if levels is not None and levels.clipped_runs:
-        detail += f" · 削波 {levels.clipped_runs} 處"
+        detail += f" · 近滿刻度連段 {levels.clipped_runs} 處"
+    if levels is not None and levels.overrange_samples:
+        detail += f" · 超滿刻度樣本 {levels.overrange_samples}"
+    if levels is not None and levels.missed_frames:
+        detail += f" · 分析遺漏 {levels.missed_frames} 框"
     # 截止值本身是實測的，但引擎取樣率壓在來源之下時，「來源有多好」這個
     # 結論並不是量出來的 —— 不能掛 ✓實測 讓它冒充事實。
     confidence = Confidence.UNKNOWN if rolloff.analysis_limited else Confidence.MEASURED
-    return ChainStage("量測", detail, confidence, warn=rolloff.suspected_transcode)
+    return ChainStage(
+        "量測", detail, confidence,
+        warn=bool(levels and (levels.overrange_samples or levels.missed_frames)),
+    )
 
 
 def _collect_warnings(
@@ -147,14 +165,21 @@ def _collect_warnings(
             "系統會再重取樣一次。端點格式剛換過的話，下一輪輪詢就會對齊。"
         )
 
-    if rolloff.suspected_transcode:
-        warnings.append(
-            f"容器宣稱無損，但實測頻譜在 {(rolloff.cutoff_hz or 0) / 1000:.1f} kHz 就截止了 —— "
-            "這個檔案很可能是由有損來源轉檔而來。"
-        )
-
-    if levels is not None and levels.clipped_runs > _CLIPPING_TOLERANCE:
-        warnings.append(f"偵測到 {levels.clipped_runs} 處削波，音量峰值已超出滿刻度。")
+    if levels is not None:
+        if levels.overrange_samples:
+            warnings.append(
+                f"來源 PCM 有 {levels.overrange_samples} 個超過 ±1.0 的樣本"
+                f"（峰值 {levels.peak_db:.1f} dBFS）。"
+            )
+        elif _has_clipping_risk(levels):
+            warnings.append(
+                f"來源有 {levels.hot_frames or levels.clipped_runs} 個近滿刻度框；"
+                "可能為母帶壓限，未必是實際削波。"
+            )
+        if levels.missed_frames:
+            warnings.append(
+                f"音質分析遺漏了 {levels.missed_frames} 個框，量測並非完整曲目證據。"
+            )
 
     return warnings
 
@@ -167,6 +192,11 @@ def _rate(
     rolloff: RolloffResult,
     levels: LevelStats | None,
 ) -> int:
+    # 連來源、處理格式、輸出端點與頻譜量測都不存在時，5 顆星只表示
+    # 「還沒收到負面證據」，不能冒充經驗證的優良訊號鏈。0 是未評級，
+    # 不是音質極差；已知來源/裝置的暫時缺少頻譜不因此扣分。
+    if track is None and engine is None and endpoint is None and not rolloff.enough_data:
+        return 0
     penalty = 0
 
     if endpoint is not None:
@@ -181,10 +211,8 @@ def _rate(
     if source is not None and engine is not None and source.sample_rate != engine.sample_rate:
         penalty += _PENALTY_RESAMPLE
 
-    if rolloff.suspected_transcode:
-        penalty += _PENALTY_TRANSCODE
-
-    if levels is not None and levels.clipped_runs > _CLIPPING_TOLERANCE:
+    # 單一截止頻率不證明有損轉無損；不得據此扣分。
+    if levels is not None and _has_clipping_risk(levels):
         penalty += _PENALTY_CLIPPING
 
     return max(1, min(5, 5 - penalty))

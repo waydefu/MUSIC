@@ -22,6 +22,7 @@ from PySide6.QtCore import QCoreApplication
 from aurora.audio.engine import AudioEngine
 from aurora.bridge import quality as quality_module
 from aurora.bridge.quality import QualityController
+from aurora.core.btcodec import CodecTable, HostContext
 from aurora.core.constants import ENDPOINT_RATE_CONFIRM_POLLS
 from aurora.core.models import (
     AudioFormat,
@@ -58,6 +59,11 @@ class _ScriptedAdapter(NullAdapter):
     def __init__(self, script: Sequence[tuple[str, int] | None]) -> None:
         self._script = list(script)
         self.polls = 0
+        self.host_context_queries = 0
+
+    def host_context(self, table: CodecTable) -> HostContext:
+        self.host_context_queries += 1
+        return super().host_context(table)
 
     def query_endpoints(self) -> EndpointSnapshot:
         entry = self._script[min(self.polls, len(self._script) - 1)]
@@ -172,3 +178,31 @@ def test_endpoint_disappearing_leaves_the_engine_alone(rig: Rig) -> None:
 
     _poll(controller, 3)
     assert engine.sample_rate == 44100
+
+
+def test_host_codec_context_refreshes_only_on_endpoint_identity_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """換接收器會改變 codec 能力；同一個端點的持續輪詢不應反覆查系統。"""
+    QCoreApplication.instance() or QCoreApplication([])
+    scripted = _ScriptedAdapter(
+        [(HEADPHONES, 48000), (HEADPHONES, 48000), (SPEAKERS, 48000), None, None]
+    )
+    monkeypatch.setattr(quality_module, "adapter", lambda: scripted)
+    engine = AudioEngine(48000)
+    try:
+        controller = QualityController(engine)
+        assert scripted.host_context_queries == 1
+
+        controller.refresh_endpoint()
+        assert scripted.host_context_queries == 2
+        controller.refresh_endpoint()
+        assert scripted.host_context_queries == 2
+        controller.refresh_endpoint()
+        assert scripted.host_context_queries == 3
+        controller.refresh_endpoint()
+        assert scripted.host_context_queries == 4
+        controller.refresh_endpoint()
+        assert scripted.host_context_queries == 4
+    finally:
+        engine.close()

@@ -51,7 +51,7 @@ def qml_root() -> Path:
     return Path(__file__).resolve().parents[1] / "qml"
 
 
-def app_data_dir() -> Path:
+def app_data_dir(*, create: bool = True) -> Path:
     """使用者資料目錄。呼叫時確保目錄存在。
 
     Windows 沿用 ``%APPDATA%\\Aurora``；macOS 則遵循平台慣例，放在
@@ -64,16 +64,17 @@ def app_data_dir() -> Path:
         base = os.environ.get("APPDATA")
         root = Path(base) if base else Path.home() / "AppData" / "Roaming"
     directory = root / APP_NAME
-    directory.mkdir(parents=True, exist_ok=True)
+    if create:
+        directory.mkdir(parents=True, exist_ok=True)
     return directory
 
 
 def config_file() -> Path:
-    return app_data_dir() / "config.json"
+    return app_data_dir(create=False) / "config.json"
 
 
 def library_file() -> Path:
-    return app_data_dir() / "library.json"
+    return app_data_dir(create=False) / "library.json"
 
 
 def hrtf_file() -> Path:

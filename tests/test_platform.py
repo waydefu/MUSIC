@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 會強迫你回來這裡確認每個 adapter 都跟上了。
 CONTRACT = (
     "name",
+    "supports_file_associations",
     "system_animations_enabled",
     "query_endpoints",
     "host_context",
@@ -80,6 +81,7 @@ def test_null_adapter_never_raises() -> None:
 
     null = NullAdapter()
     assert null.system_animations_enabled() is True
+    assert null.supports_file_associations is False
     assert null.query_endpoints().default is None
     assert null.host_context(default_table()).windows_build == 0
     assert null.register_file_types() is False

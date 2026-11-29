@@ -10,19 +10,22 @@ Item {
     property var _queue: []
     property string _current: ""
     property bool _warning: false
+    property bool _busy: false
 
     function show(message, warning) {
-        _queue.push({ text: message, warning: warning === true });
-        if (!bubble.visible) {
+        // 動畫開始前 opacity 還是 0，不可把 bubble.visible 當作佇列忙碌訊號。
+        _queue.push({ text: String(message), warning: warning === true });
+        if (!_busy)
             _next();
-        }
     }
 
     function _next() {
         if (_queue.length === 0) {
             _current = "";
+            _busy = false;
             return;
         }
+        _busy = true;
         const item = _queue.shift();
         _current = item.text;
         _warning = item.warning;
@@ -64,7 +67,7 @@ Item {
                 }
             }
 
-            Text {
+            Text { textFormat: Text.PlainText
                 id: message
                 anchors.verticalCenter: parent.verticalCenter
                 text: root._current
@@ -86,7 +89,7 @@ Item {
             }
             NumberAnimation {
                 target: bubble; property: "y"
-                to: 0; duration: Motion.component
+                to: 0; duration: Motion.reduced ? 0 : Motion.component
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Motion.emphasizedDecelerate
             }
@@ -99,7 +102,8 @@ Item {
             }
             NumberAnimation {
                 target: bubble; property: "y"
-                to: -bubble.height * 0.6; duration: Motion.short4
+                to: Motion.reduced ? 0 : -bubble.height * 0.6
+                duration: Motion.reduced ? 0 : Motion.short4
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Motion.emphasizedAccelerate
             }

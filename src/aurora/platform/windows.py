@@ -23,6 +23,10 @@ class WindowsAdapter(NullAdapter):
     def name(self) -> str:
         return "Windows"
 
+    @property
+    def supports_file_associations(self) -> bool:
+        return True
+
     def system_animations_enabled(self) -> bool:
         return osinfo.system_animations_enabled()
 

@@ -15,8 +15,11 @@ Signals
 
 from __future__ import annotations
 
+import math
+import os
 import random
 from pathlib import Path
+from typing import get_args
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
@@ -27,8 +30,14 @@ from aurora.bridge.metadata_loader import MetadataLoader
 from aurora.bridge.models import PlaylistFilterProxy, PlaylistModel, SpectrumModel
 from aurora.bridge.quality import QualityController
 from aurora.bridge.theme import ThemeController
-from aurora.core.config import Config, save_config
-from aurora.core.constants import AUDIO_EXTENSIONS, SEEK_STEP_SEC, UI_TICK_HZ, VOLUME_STEP
+from aurora.core.config import Config, PanelName, save_config
+from aurora.core.constants import (
+    AUDIO_EXTENSIONS,
+    METADATA_DRAIN_MAX_BATCHES,
+    SEEK_STEP_SEC,
+    UI_TICK_HZ,
+    VOLUME_STEP,
+)
 from aurora.core.models import Track
 from aurora.library.metadata import read_track, read_track_stub
 from aurora.library.scanner import group_audio_files
@@ -88,6 +97,7 @@ class PlayerController(QObject):
         self._cache.load()
         self._metadata_loader = MetadataLoader()
         self._pending_metadata_paths: set[str] = set()
+        self._last_rate_failure: int | None = None
         self._engine.volume = config.volume
         self._engine.muted = config.muted
 
@@ -236,6 +246,8 @@ class PlayerController(QObject):
 
     @Slot(str)
     def setOpenPanel(self, name: str) -> None:
+        if name not in get_args(PanelName):
+            return
         if name == self._config.open_panel:
             return
         self._config.open_panel = name  # type: ignore[assignment]
@@ -288,10 +300,13 @@ class PlayerController(QObject):
 
     @Slot()
     def togglePlay(self) -> None:
-        if not self._engine.path and self._playlist.rowCount():
+        if (not self._engine.path or self._index < 0) and self._playlist.rowCount():
             self.playIndex(0)
             return
-        self._engine.toggle()
+        if self._engine.is_playing:
+            self._engine.pause()
+        elif not self._engine.play():
+            self.toast.emit("播放失敗，請確認檔案與音訊輸出裝置。")
         self.playingChanged.emit()
 
     @Slot()
@@ -310,8 +325,10 @@ class PlayerController(QObject):
     def playIndex(self, row: int) -> None:
         if not 0 <= row < self._playlist.rowCount():
             return
-        self._load(row)
-        self._engine.play()
+        if not self._load(row):
+            return
+        if not self._engine.play():
+            self.toast.emit("無法開始播放，請確認音訊輸出裝置。")
         self.playingChanged.emit()
 
     @Slot(float)
@@ -319,6 +336,9 @@ class PlayerController(QObject):
         if self._engine.seek(seconds):
             self._position = self._engine.position
             self.positionChanged.emit()
+            self._lyrics.update_position(self._position)
+        elif self._engine.path:
+            self.toast.emit("無法跳到指定位置。")
 
     @Slot(float)
     def seekFraction(self, fraction: float) -> None:
@@ -337,6 +357,7 @@ class PlayerController(QObject):
         self._engine.volume = value
         self._engine.muted = False
         self._config.volume = self._engine.volume
+        self._config.muted = False
         self.volumeChanged.emit()
 
     @Slot(float)
@@ -452,6 +473,8 @@ class PlayerController(QObject):
 
     @Slot(float)
     def setFontScale(self, scale: float) -> None:
+        if not math.isfinite(scale):
+            return
         normalized = min(max(float(scale), 0.8), 1.35)
         if abs(normalized - self._config.font_scale) < 1e-3:
             return
@@ -463,7 +486,11 @@ class PlayerController(QObject):
         if not path.is_dir():
             return False
         resolved = str(path.resolve())
-        if any(item.casefold() == resolved.casefold() for item in self._config.library_folders):
+        folder_key = os.path.normcase(os.path.normpath(resolved))
+        if any(
+            os.path.normcase(os.path.normpath(str(Path(item).resolve()))) == folder_key
+            for item in self._config.library_folders
+        ):
             self.toast.emit("這個音樂資料夾已加入。")
             return False
         self._config.library_folders.append(resolved)
@@ -479,28 +506,49 @@ class PlayerController(QObject):
         if not paths:
             self.toast.emit("This folder has no playable music.")
             return
-        self.clearPlaylist()
+        if not self.clearPlaylist():
+            return
         self._add_paths(list(paths), autoplay_when_empty=False)
 
     @Slot()
-    def clearPlaylist(self) -> None:
-        self._engine.stop()
+    def clearPlaylist(self) -> bool:
+        if not self._engine.unload():
+            self.toast.emit("音訊裝置尚未安全停止，無法清空播放清單。")
+            return False
         self._playlist.clear()
         self._index = -1
+        self._position = 0.0
+        self._pending_metadata_paths.clear()
+        self._metadata_start_timer.stop()
         self._shuffle_order = []
+        self._theme.apply_cover(None)
+        self._lyrics.load_for(None)
+        self._quality.set_track(None)
         self.indexChanged.emit()
         self.trackChanged.emit()
+        self.positionChanged.emit()
         self.playingChanged.emit()
+        return True
 
     @Slot(int)
     def removeAt(self, row: int) -> None:
-        if row == self._index:
-            self._engine.stop()
+        if not 0 <= row < self._playlist.rowCount():
+            return
+        if row == self._index and not self._engine.unload():
+            self.toast.emit("音訊裝置尚未安全停止，無法移除目前歌曲。")
+            return
         self._playlist.remove_at(row)
         if row < self._index:
             self._index -= 1
         elif row == self._index:
-            self._index = min(self._index, self._playlist.rowCount() - 1)
+            # 刪除正在播放的一首後進入無選取狀態，下次 Play 選第一首。
+            self._index = -1
+            self._position = 0.0
+            self._theme.apply_cover(None)
+            self._lyrics.load_for(None)
+            self._quality.set_track(None)
+            self.positionChanged.emit()
+            self.playingChanged.emit()
         self._reshuffle()
         self.indexChanged.emit()
         self.trackChanged.emit()
@@ -527,9 +575,16 @@ class PlayerController(QObject):
     def fileTypesRegistered(self) -> bool:
         return adapter().is_registered()
 
+    @Property(bool, constant=True)
+    def fileTypesSupported(self) -> bool:
+        return adapter().supports_file_associations
+
     @Slot()
     def registerFileTypes(self) -> None:
         """把 AURORA 加進音訊檔的「開啟方式」。不搶其他播放器的既有關聯。"""
+        if not adapter().supports_file_associations:
+            self.toast.emit("此平台不支援檔案關聯設定。")
+            return
         if adapter().register_file_types():
             self.toast.emit("已可用 AURORA 開啟 MP3、FLAC、WAV、OGG")
         else:
@@ -538,6 +593,9 @@ class PlayerController(QObject):
 
     @Slot()
     def unregisterFileTypes(self) -> None:
+        if not adapter().supports_file_associations:
+            self.toast.emit("此平台不支援檔案關聯設定。")
+            return
         if adapter().unregister_file_types():
             self.toast.emit("已移除檔案關聯")
         self.fileTypesChanged.emit()
@@ -549,7 +607,9 @@ class PlayerController(QObject):
         Windows 10 之後只有使用者本人能指定預設處理常式 —— 程式自己設會被
         系統重設。所以這裡只負責把人帶到正確的地方。
         """
-        if not adapter().open_default_apps_settings():
+        if not adapter().supports_file_associations:
+            self.toast.emit("此平台不支援預設應用程式設定。")
+        elif not adapter().open_default_apps_settings():
             self.toast.emit("開不了 Windows 設定頁")
 
     @Slot("QStringList")
@@ -565,22 +625,40 @@ class PlayerController(QObject):
         self._quality.stop()
         self._metadata_start_timer.stop()
         self._metadata_loader.close()
-        self._drain_metadata()
+        self._drain_metadata(max_batches=None)
         self._cache.save()
         self._persist()
         self._engine.close()
 
     # ------------------------------------------------------------ 內部
 
-    def _load(self, row: int) -> None:
+    def _load(self, row: int) -> bool:
         track = self._playlist.track_at(row)
         if track is None:
-            return
+            return False
         track = self._ensure_track_metadata(row, track)
-        self._index = row
         # load() 內部會先 stop()，所以播放狀態一定變成停止。少了這個訊號，
         # QML 會停在舊的「播放中」狀態，開啟時就看到一顆暫停鍵卻沒有聲音。
-        self._engine.load(track.path, track.duration_sec)
+        if not self._engine.load(track.path, track.duration_sec):
+            if self._engine.path is not None:
+                # 裝置 close 失敗時，engine 為避免釋放仍在原生 callback
+                # 使用的 generator，會拒絕 unload 並保留舊音訊。UI 此時
+                # 也必須保留原選取，不可假裝播放器已解除載入。
+                self.playingChanged.emit()
+                self.toast.emit("音訊裝置仍被佔用，無法切換歌曲。")
+                return False
+            self._index = -1
+            self._position = 0.0
+            self._theme.apply_cover(None)
+            self._lyrics.load_for(None)
+            self._quality.set_track(None)
+            self.indexChanged.emit()
+            self.trackChanged.emit()
+            self.positionChanged.emit()
+            self.playingChanged.emit()
+            self.toast.emit("無法載入音訊檔，請確認檔案是否損毀或已移動。")
+            return False
+        self._index = row
         self._position = 0.0
         self._theme.apply_cover(track.cover_path, track.path)
         self._lyrics.load_for(track.path)
@@ -589,6 +667,7 @@ class PlayerController(QObject):
         self.trackChanged.emit()
         self.positionChanged.emit()
         self.playingChanged.emit()
+        return True
 
     def _ensure_track_metadata(self, row: int, fallback: Track) -> Track:
         """只為即將播放的曲目同步讀完整資料；單首不會被整張清單拖累。"""
@@ -605,14 +684,17 @@ class PlayerController(QObject):
         self._schedule_cache_save()
         return track
 
-    def _drain_metadata(self) -> None:
+    def _drain_metadata(self, *, max_batches: int | None = METADATA_DRAIN_MAX_BATCHES) -> None:
         """在 Qt 主執行緒把背景結果寫回模型與持久化快取。"""
-        ready = self._metadata_loader.take_ready()
+        ready = self._metadata_loader.take_ready(max_batches)
         if not ready:
             return
 
         current_updated = False
         for track in ready:
+            # 背景解析期間檔案可被更換；不能讓舊結果覆蓋同步載入的新版本。
+            if not self._track_version_matches_disk(track):
+                continue
             self._cache.put(track)
             updated_rows = self._playlist.update_track(track)
             current_updated = current_updated or self._index in updated_rows
@@ -622,7 +704,24 @@ class PlayerController(QObject):
             current = self._track
             if current is not None:
                 self._quality.set_track(current)
+                self._theme.apply_cover(current.cover_path, current.path)
             self.trackChanged.emit()
+
+    @staticmethod
+    def _track_version_matches_disk(track: Track) -> bool:
+        try:
+            info = Path(track.path).stat()
+        except OSError:
+            return False
+        return (
+            info.st_size == track.size
+            and (
+                info.st_mtime_ns == track.mtime_ns
+                if track.mtime_ns else info.st_mtime == track.mtime
+            )
+            and (not track.file_dev or info.st_dev == track.file_dev)
+            and (not track.file_ino or info.st_ino == track.file_ino)
+        )
 
     def _queue_metadata(self, paths: list[str]) -> None:
         """合併短時間內的請求，讓點歌與第一幀 UI 先完成再啟動磁碟工作。"""
@@ -650,20 +749,25 @@ class PlayerController(QObject):
             return
 
         if not manual and self._config.repeat == "one":
-            self.seekTo(0.0)
-            self._engine.play()
+            if not self._engine.seek(0.0) or not self._engine.play():
+                self.toast.emit("無法重新播放目前歌曲。")
+                self.playingChanged.emit()
+                return
+            self._position = self._engine.position
+            self.positionChanged.emit()
+            self._lyrics.update_position(self._position)
+            self.playingChanged.emit()
             return
 
         order = self._shuffle_order if self._config.shuffle else list(range(count))
         try:
             position = order.index(self._index)
         except ValueError:
-            position = 0
+            position = -1 if step >= 0 else 0
 
         nxt = position + step
         if nxt >= len(order) or nxt < 0:
             if self._config.repeat == "off" and not manual:
-                self._engine.pause()
                 self.playingChanged.emit()
                 return
             nxt %= len(order)
@@ -685,10 +789,24 @@ class PlayerController(QObject):
     def _on_output_rate(self, rate: int) -> None:
         """輸出端點換取樣率時讓引擎跟上，少一次重取樣。"""
         if self._engine.configure_output(rate):
+            self._last_rate_failure = None
+            self._audiofx.on_output_rate_changed()
             self.toast.emit(f"輸出已對齊 {rate / 1000:g} kHz")
+        elif self._engine.sample_rate != rate:
+            if self._last_rate_failure != rate:
+                self._last_rate_failure = rate
+                self.toast.emit("音訊輸出重新設定失敗，請確認裝置狀態。")
+        self.playingChanged.emit()
 
     def _tick(self) -> None:
         self._drain_metadata()
+        failures = self._metadata_loader.take_failures()
+        if failures:
+            self.toast.emit(f"有 {len(failures)} 首歌曲資訊讀取失敗。")
+        transport_error = self._engine.take_transport_error()
+        if transport_error is not None:
+            self.playingChanged.emit()
+            self.toast.emit("音訊播放中斷，請確認檔案或輸出裝置。")
         # DSP 降級只會在音訊回呼裡被標記（那裡不能發 Qt signal），
         # 所以要在主執行緒把它撈出來。
         self._audiofx.poll()
@@ -708,6 +826,7 @@ class PlayerController(QObject):
             self._lyrics.update_position(position)
 
         if self._engine.take_finished():
+            self.playingChanged.emit()
             self._advance(1)
 
     def _restore(self, resume: bool = True) -> None:
@@ -722,8 +841,21 @@ class PlayerController(QObject):
         if not resume:
             return
         target = self._config.current_index
-        if 0 <= target < self._playlist.rowCount():
-            self._load(target)
+        if 0 <= target < len(self._config.playlist):
+            # 不能直接用原數字 index：前面的檔案若已不存在，清單已縮短。
+            original = self._config.playlist[target]
+            target_path = os.path.normpath(os.path.abspath(original))
+            occurrence = sum(
+                os.path.normpath(os.path.abspath(item)) == target_path
+                for item in self._config.playlist[: target + 1]
+            )
+            matches = [
+                row for row, track in enumerate(self._playlist.tracks)
+                if os.path.normpath(os.path.abspath(track.path)) == target_path
+            ]
+            source_row = matches[occurrence - 1] if len(matches) >= occurrence else -1
+            if source_row < 0 or not self._load(source_row):
+                return
             if self._config.current_position > 0:
                 self.seekTo(self._config.current_position)
 

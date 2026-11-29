@@ -76,7 +76,9 @@ class AudioFxController(QObject):
         self._reflections = EarlyReflections()
         self._limiter = Limiter()
         self._meter = OutputMeter()
-        self._engine.graph.set_snapshot_processors((self._spatial, self._reflections))
+        # EQ 的係數與 timing 必須和空間處理器一起在 callback 邊界原子快照，
+        # 否則 UI 改頻段時新係數可能搭上舊延遲資訊。
+        self._engine.graph.set_snapshot_processors((self._eq, self._spatial, self._reflections))
 
         # **設定檔是增益的唯一真相來源，處理器不是。** 停用時處理器會被填成
         # 全平（否則 graph 裡還是會跑 FFT），這時若從處理器讀值，UI 的滑桿
@@ -120,7 +122,15 @@ class AudioFxController(QObject):
         """自動套用的 preamp。永遠 ≤ 0，UI 顯示給使用者知道為什麼沒變大聲。"""
         if not self._eq_enabled:
             return 0.0
-        return -max(0.0, max(self._config.eq_gains))
+        # 以實際輸出取樣率下可生效的頻帶為準。低取樣率時不能因無法表示的
+        # 高頻滑桿而讓 UI 宣稱套用了根本不存在的衰減。
+        return self._eq.headroom_db_at(self._engine.sample_rate)
+
+    def on_output_rate_changed(self) -> None:
+        """端點取樣率切換後重新判斷 EQ 有效頻帶及級聯是否需要運作。"""
+        self._rebuild()
+        # 即使使用者未碰滑桿，Nyquist 變化也會改變可套用的 preamp。
+        self.eqChanged.emit()
 
     @Slot(bool)
     def setEqEnabled(self, enabled: bool) -> None:
@@ -292,7 +302,7 @@ class AudioFxController(QObject):
         self._eq.set_gains(
             self._config.eq_gains if self._eq_enabled else [0.0] * len(EQ_BAND_HZ)
         )
-        eq_active = self._eq_enabled and not self._eq.is_flat
+        eq_active = self._eq_enabled and not self._eq.is_flat_at(self._engine.sample_rate)
         stages: tuple[AudioProcessor, ...] = ()
         if eq_active or self._spatial.amount > 0.0:
             stages = (self._eq, self._spatial, self._reflections, self._limiter, self._meter)

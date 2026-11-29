@@ -115,6 +115,7 @@ def test_macos_keeps_unimplemented_capabilities_at_null_adapter_defaults() -> No
     adapter = MacOSAdapter()
 
     assert adapter.host_context(default_table()).windows_build == 0
+    assert adapter.supports_file_associations is False
     assert adapter.register_file_types() is False
     assert adapter.unregister_file_types() is False
     assert adapter.is_registered() is False

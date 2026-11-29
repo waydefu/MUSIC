@@ -358,3 +358,62 @@ def test_r3_hrtf_only_has_no_estimator_dependency() -> None:
     np.testing.assert_array_equal(scene[0], mid)
     np.testing.assert_array_equal(scene[1], side)
     np.testing.assert_array_equal(scene[2], np.zeros_like(side))
+
+
+def test_listener_package_contains_no_private_answer_or_arm_names(tmp_path: Path) -> None:
+    import json
+    import zipfile
+
+    listener = tmp_path / "listener"
+    listener.mkdir()
+    (listener / "sample_01.wav").write_bytes(b"RIFF" + bytes(64))
+    (listener / "sample_02.wav").write_bytes(b"RIFF" + bytes(64))
+    (listener / "listener_manifest.json").write_text(
+        json.dumps({"samples": ["sample_01.wav", "sample_02.wav"]}), encoding="utf-8"
+    )
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "answer_map.json").write_text(
+        json.dumps({"sample_01.wav": "current_full_100"}), encoding="utf-8"
+    )
+    archive = tmp_path / "listener.zip"
+    probe.verify_listener_package(listener, archive)
+    with zipfile.ZipFile(archive) as bundle:
+        assert sorted(bundle.namelist()) == [
+            "listener_manifest.json", "sample_01.wav", "sample_02.wav"
+        ]
+        assert "current_full" not in " ".join(bundle.namelist())
+        assert "answer_map.json" not in bundle.namelist()
+    (listener / "answer_map.json").write_text("{}")
+    with pytest.raises(RuntimeError, match="白名單"):
+        probe.verify_listener_package(listener, tmp_path / "leaked.zip")
+
+
+def test_listener_manifest_rejects_seed_and_arm_leak(tmp_path: Path) -> None:
+    listener = tmp_path / "listener"
+    listener.mkdir()
+    (listener / "sample_01.wav").write_bytes(b"RIFF" + bytes(64))
+    (listener / "listener_manifest.json").write_text(
+        '{"samples":["sample_01.wav"],"seed":314159}', encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError, match="答案線索"):
+        probe.verify_listener_package(listener, tmp_path / "bad.zip")
+
+
+def test_listener_package_rejects_symlink_to_private_answer(tmp_path: Path) -> None:
+    listener = tmp_path / "listener"
+    listener.mkdir()
+    private = tmp_path / "private"
+    private.mkdir()
+    answer = private / "answer_map.json"
+    answer.write_text('{"sample_01.wav":"current_full_100"}', encoding="utf-8")
+    try:
+        (listener / "sample_01.wav").symlink_to(answer)
+    except (OSError, NotImplementedError):
+        pytest.skip("platform does not permit creating symlinks")
+    (listener / "listener_manifest.json").write_text(
+        '{"samples":["sample_01.wav"]}', encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError, match="連結"):
+        probe.verify_listener_package(listener, tmp_path / "unsafe.zip")
+    assert not (tmp_path / "unsafe.zip").exists()

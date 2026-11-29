@@ -29,7 +29,7 @@ _BTHUSB_ENUM = r"SYSTEM\CurrentControlSet\Services\BTHUSB\Enum"
 _SERVICE_KEYS = ("{0000110b-", "{0000111e-")
 #: 服務鍵名裡的 ``VID&<2 byte namespace><2 byte company>``。
 #: namespace ``0001`` 才是藍牙 SIG 的公司代碼空間。
-_VID_PATTERN = re.compile(r"VID&(\w{4})(\w{4})", re.IGNORECASE)
+_VID_PATTERN = re.compile(r"VID&([0-9A-F]{4})([0-9A-F]{4})", re.IGNORECASE)
 #: 執行個體名尾端的 12 位十六進位 MAC。
 _MAC_PATTERN = re.compile(r"&([0-9A-F]{12})(?:_|$)", re.IGNORECASE)
 #: 藍牙晶片的 USB Vendor ID。

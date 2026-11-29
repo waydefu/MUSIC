@@ -1,11 +1,11 @@
 # AURORA 目前狀態
 
-更新：2026-11-29
+更新：2026-11-30
 本頁是**專案目前狀態與下一步的唯一權威入口**。歷史設計、實驗過程與舊交接保留在 `PROJECT_PLAN.md`；需要知道「現在做到哪、接下來做什麼」時，以本頁為準。
 
 ## 目前基線
 
-- 本輪受審主分支基線：`main` @ `6ed0c32`（PR #58 已合併）；本輪稽核為文件交付，未修改音訊或 UI 行為。
+- 2026-11-29 稽核固定基線：`main` @ `6ed0c32`（PR #58）；稽核文件 PR #62 已合併至 `98c49b4`。2026-11-30 的功能修補從該合併 SHA 開始，與前一輪文件稽核分列。
 - 正式 Release：`v0.2.0`；main 已領先正式版，尚未發布新安裝包
 - GitHub 治理：`main` 已啟用 `Protect main` ruleset
   - 必須經 Pull Request
@@ -17,6 +17,16 @@
 - QML gate：`--validate-qml` 遇到 QML runtime warning / binding error 會失敗；PR #44 已消除先前 macOS offscreen 的 `motion == null` TypeError 與 signal-handler deprecation
 
 ## 最新自動化品質基準
+
+2026-11-30 修補分支的 Linux locked 整合結果：**773 passed / 2 skipped /
+3 audio deselected**、core/audio branch-enabled coverage **92%**；Ruff、macOS-style mypy、
+QML offscreen、原 keyboard gate、新 production Main interaction gate、QSB parity、
+`uv audit --frozen` 全部通過。此為**非正式支援平台的整合證據**，
+不是 Windows/macOS 最新修補 SHA 的驗收；跨平台結果必須另查 PR Actions。
+詳情見 [2026-11-30 修復與治理複審](REMEDIATION_2026-11-30.md)。
+
+以下保留較舊的 Windows/macOS 正式 CI 基準，避免把舊版的雙平台綠燈
+誤標成新修補的成功：
 
 2026-11-24，PR #58 最終 head `6995971` 的 [CI](https://github.com/waydefu/MUSIC/actions/runs/45347376210)（與合併 SHA 分列）：
 
@@ -58,9 +68,15 @@ Issue #43（單一聽者、單一曲目，屬 MANUAL-VERIFICATION-REQUIRED）目
 
 ## 現在的下一步
 
-2026-11-29 六組技術稽核：[完整綜合報告與六個專題](audit-2026-11-29/README.md)。同一合併 SHA 的 Linux locked 測試 670 passed / 2 skipped / 3 audio deselected，core/audio coverage 93%；Ruff、mypy、QML offscreen、keyboard gate 與 uv audit 通過。此非正式支援平台驗收。
+2026-11-29 六組技術稽核：[完整綜合報告與六個專題](audit-2026-11-29/README.md)；
+2026-11-30 [X01–X14 修補、負面測試與六組交叉複審](REMEDIATION_2026-11-30.md)。
+Linux 測試、聲學 oracle 與研究工具的修補不等於可主張真實耳機自然度已改善。
 
-**工程修補優先**：報告確認播放狀態、非有限 PCM、callback lock、DSP 起訖與旁路狀態、HRTF、持久化及 UI/端點等問題；另需修正測量／盲化可信度後重建 R3 基線。依報告 X01–X14 的依賴分批修補，**不得以此宣稱聽感改善**。R3 單因子研究方向仍保留，工具修補可並行；發版與產品預設修改仍 HOLD。
+**下一步**：以 PR 最新提交的雙平台必要 CI／frozen bundle 結果決定程式碼是否可合併；
+正式發版、預設空間音效調整及主觀自然度結論維持 HOLD。需另以乾淨機安裝／回滾、
+實機輸出裝置與 codec、render/GPU 行為、callback deadline 及跨曲風盲聽補足證據。
+遠端 `Dependency audit` required check 與 tag ruleset 尚未設定，工作流已先將稽核
+加入兩個現有 required OS jobs 以免 fail-open，仍須管理員核對遠端設定。
 
 ### P1 — R3 單因子拆解 SpatialUpmix
 

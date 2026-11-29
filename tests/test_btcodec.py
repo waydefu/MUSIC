@@ -52,17 +52,17 @@ def test_wired_output_is_measured_not_inferred(table: CodecTable) -> None:
     assert "無壓縮" in codec.name
 
 
-# ------------------------------------------------------------------ HFP（推導）
+# ------------------------------------------------------------------ HFP（只做推定）
 
 
 @pytest.mark.parametrize(
     ("sample_rate", "expected"),
     [(8000, "CVSD"), (16000, "mSBC"), (32000, "LC3-SWB")],
 )
-def test_hfp_codec_is_derived_from_endpoint_rate(
+def test_hfp_codec_candidate_is_inferred_from_endpoint_rate(
     table: CodecTable, sample_rate: int, expected: str
 ) -> None:
-    """HFP 取樣率與編碼是一對一關係，屬於推導而非推定。"""
+    """PCM 取樣率不等於藍牙實際協商的 codec。"""
     endpoint = _endpoint(
         name="AirPods Pro Hands-Free",
         transport=TransportKind.BLUETOOTH_HFP,
@@ -71,7 +71,7 @@ def test_hfp_codec_is_derived_from_endpoint_rate(
     )
     codec = resolve_codec(endpoint, HostContext(WIN11, INTEL), table)
     assert codec.name == expected
-    assert codec.confidence is Confidence.DERIVED
+    assert codec.confidence is Confidence.INFERRED
 
 
 def test_unknown_hfp_rate_is_reported_as_unknown(table: CodecTable) -> None:
@@ -85,8 +85,8 @@ def test_unknown_hfp_rate_is_reported_as_unknown(table: CodecTable) -> None:
     assert codec.confidence is Confidence.UNKNOWN
 
 
-def test_hfp_is_still_derived_without_windows_context(table: CodecTable) -> None:
-    """HFP 只依端點格式判定，不能因為主機不是 Windows 而降級。"""
+def test_hfp_is_still_inferred_without_windows_context(table: CodecTable) -> None:
+    """不同主機的 HFP PCM rate 仍只是候選證據。"""
     endpoint = _endpoint(
         name="AirPods Pro Hands-Free",
         transport=TransportKind.BLUETOOTH_HFP,
@@ -95,7 +95,7 @@ def test_hfp_is_still_derived_without_windows_context(table: CodecTable) -> None
     )
     codec = resolve_codec(endpoint, HostContext(0, INTEL), table)
     assert codec.name == "mSBC"
-    assert codec.confidence is Confidence.DERIVED
+    assert codec.confidence is Confidence.INFERRED
 
 
 # ------------------------------------------------------------------ A2DP（推定）
@@ -126,8 +126,8 @@ def test_ldac_headphones_on_windows_fall_back_to_aac(table: CodecTable) -> None:
     assert any("LDAC" in reason for reason in codec.reasons)
 
 
-def test_aptx_requires_qualcomm_radio(table: CodecTable) -> None:
-    """同一支 Qualcomm 耳機，換晶片就換結果 —— 這是 aptX 的實際限制。"""
+def test_windows11_aac_is_preferred_over_classic_aptx(table: CodecTable) -> None:
+    """Microsoft 的 codec 優先序先 AAC 再 aptX Classic。"""
     endpoint = _endpoint(
         name="某支 Qualcomm 耳機",
         transport=TransportKind.BLUETOOTH_A2DP,
@@ -136,8 +136,24 @@ def test_aptx_requires_qualcomm_radio(table: CodecTable) -> None:
     on_qualcomm = resolve_codec(endpoint, HostContext(WIN11, QUALCOMM), table)
     on_intel = resolve_codec(endpoint, HostContext(WIN11, INTEL), table)
 
-    assert on_qualcomm.name == "aptX"
+    assert on_qualcomm.name == "AAC"
     assert on_intel.name == "AAC"
+
+
+def test_windows10_classic_aptx_candidate(table: CodecTable) -> None:
+    endpoint = _endpoint(
+        name="Qualcomm headphones", transport=TransportKind.BLUETOOTH_A2DP, company_id=0x001D
+    )
+    assert resolve_codec(endpoint, HostContext(WIN10, INTEL), table).name == "aptX"
+
+
+def test_windows11_24h2_adaptive_capability_is_not_guessed_from_vid(table: CodecTable) -> None:
+    endpoint = _endpoint(
+        name="Qualcomm headphones", transport=TransportKind.BLUETOOTH_A2DP, company_id=0x001D
+    )
+    codec = resolve_codec(endpoint, HostContext(26100, QUALCOMM), table)
+    assert codec.name == "AAC 或 aptX Adaptive"
+    assert codec.confidence is Confidence.INFERRED
 
 
 def test_windows10_has_no_aac(table: CodecTable) -> None:
@@ -191,8 +207,8 @@ def test_radio_lookup_from_usb_vid(table: CodecTable) -> None:
 
 def test_host_codecs_explain_themselves(table: CodecTable) -> None:
     codecs, reasons = table.host_codecs(HostContext(WIN11, INTEL))
-    assert codecs == ["SBC", "AAC"]
-    assert any("Intel" in reason and "aptX" in reason for reason in reasons)
+    assert codecs == ["SBC", "aptX", "AAC"]
+    assert any("候選" in reason for reason in reasons)
 
 
 def test_unknown_transport_does_not_pretend_to_know(table: CodecTable) -> None:

@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param([switch]$Purge)
 
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 
 $AppName      = 'AURORA'
 $DisplayName  = 'AURORA 極光播放器'
@@ -30,21 +30,34 @@ Write-Host ""
 Write-Host "解除安裝 $DisplayName" -ForegroundColor White
 Write-Host ("=" * 46)
 
-# 執行中就先關掉
-$running = Get-Process -Name 'AURORA' -ErrorAction SilentlyContinue
+# 只處理這份安裝來源的行程，不影響另一處便攜版 AURORA。
+$exe = Join-Path $InstallDir 'AURORA.exe'
+$running = @(Get-Process -Name 'AURORA' -ErrorAction SilentlyContinue | Where-Object {
+    try { [string]::Equals($_.Path, $exe, [StringComparison]::OrdinalIgnoreCase) }
+    catch { $false }
+})
 if ($running) {
-    Write-Step "關閉執行中的 AURORA…"
-    $running | Stop-Process -Force
-    Start-Sleep -Milliseconds 900
+    Write-Step "等待執行中的 AURORA 結束…"
+    foreach ($process in $running) {
+        [void]$process.CloseMainWindow()
+        [void]$process.WaitForExit(4000)
+        if (-not $process.HasExited) {
+            Write-Host '程式仍在執行。請先自行關閉 AURORA，再解除安裝。' -ForegroundColor Red
+            exit 1
+        }
+    }
 }
 
 # --- 檔案關聯 -------------------------------------------------------------
 # 先移除關聯再刪檔案，否則執行檔沒了就叫不動 --register-file-types 的反向操作。
 
-$exe = Join-Path $InstallDir 'AURORA.exe'
 if (Test-Path -LiteralPath $exe) {
-    & $exe --unregister-file-types 2>$null
-    Start-Sleep -Milliseconds 600
+    $removed = Start-Process -FilePath $exe -ArgumentList '--unregister-file-types' `
+        -Wait -PassThru
+    if ($removed.ExitCode -ne 0) {
+        Write-Host '取消檔案關聯失敗，解除安裝已停止，請先處理此問題。' -ForegroundColor Red
+        exit 1
+    }
     Write-Step "已移除檔案關聯"
 }
 
@@ -83,19 +96,16 @@ foreach ($link in $links) {
 # --- 程式檔案 -------------------------------------------------------------
 
 if (Test-Path -LiteralPath $InstallDir) {
-    # 這個腳本自己就在安裝目錄裡，先複製到暫存再由那份刪除來源目錄
-    $staged = Join-Path $env:TEMP 'aurora-uninstall-stage.ps1'
-    if ($PSCommandPath -like "$InstallDir*") {
-        Copy-Item -LiteralPath $PSCommandPath -Destination $staged -Force
-        Write-Step "程式檔案將於腳本結束後移除"
-        Start-Process -FilePath 'powershell' -WindowStyle Hidden -ArgumentList @(
-            '-ExecutionPolicy', 'Bypass', '-Command',
-            "Start-Sleep -Seconds 2; Remove-Item -LiteralPath '$InstallDir' -Recurse -Force -ErrorAction SilentlyContinue"
-        )
-    } else {
-        Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Step "已移除程式檔案"
+    # powershell 在執行前已將 .ps1 載入，無須啟動不可觀測的背景刪除行程。
+    # 若被防毒軟體或其他程式占用，必須報錯而非印「解除安裝完成」。
+    try {
+        Remove-Item -LiteralPath $InstallDir -Recurse -Force
+    } catch {
+        Write-Host "程式檔案仍無法移除：$($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "請關閉程式及佔用中的檔案，再重新執行解除安裝。" -ForegroundColor Yellow
+        exit 1
     }
+    Write-Step "已移除程式檔案"
 }
 
 # --- 登錄項目 -------------------------------------------------------------
@@ -109,7 +119,7 @@ if (Test-Path $UninstallKey) {
 
 if ($Purge) {
     if (Test-Path -LiteralPath $UserData) {
-        Remove-Item -LiteralPath $UserData -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $UserData -Recurse -Force
         Write-Step "已刪除設定與音樂庫快取"
     }
 } elseif (Test-Path -LiteralPath $UserData) {

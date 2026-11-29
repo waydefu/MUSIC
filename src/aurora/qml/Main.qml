@@ -18,15 +18,19 @@ Window {
 
     width: 1180
     height: 760
-    minimumWidth: miniMode ? 360 : 880
-    minimumHeight: miniMode ? 150 : 560
+    property int workAreaWidth: Screen.desktopAvailableWidth
+    property int workAreaHeight: Screen.desktopAvailableHeight
+    property int workAreaX: 0
+    property int workAreaY: 0
+    minimumWidth: Math.min(miniMode ? 360 : 880, workAreaWidth)
+    minimumHeight: Math.min(miniMode ? 150 : 560, workAreaHeight)
 
     // 視窗絕不能大過桌面可用範圍。這是無邊框視窗特有的陷阱：
     // 一旦底部的播放控制列掉到螢幕外，使用者連把視窗拖回來都很困難。
     // 在 125% 縮放的 1920x1080 螢幕上，邏輯桌面只有 1536x864，
     // 而 QML 的尺寸單位正是邏輯像素 —— 很容易不知不覺就超出。
-    maximumWidth: fullScreen ? Screen.width : Screen.desktopAvailableWidth
-    maximumHeight: fullScreen ? Screen.height : Screen.desktopAvailableHeight
+    maximumWidth: fullScreen ? Screen.width : workAreaWidth
+    maximumHeight: fullScreen ? Screen.height : workAreaHeight
     visible: true
     color: introDone ? "transparent" : "#06110C"
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -196,7 +200,7 @@ Window {
                         font.letterSpacing: 0.3
                     }
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         width: parent.width
                         text: player.artist + (player.album ? " · " + player.album : "")
                         color: Qt.rgba(1, 1, 1, 0.62)
@@ -218,7 +222,7 @@ Window {
                             border.width: 1
                             border.color: Qt.rgba(window.accent.r, window.accent.g,
                                                   window.accent.b, 0.35)
-                            Text {
+                            Text { textFormat: Text.PlainText
                                 id: sourceLabel
                                 anchors.centerIn: parent
                                 text: player.sourceSummary
@@ -256,14 +260,14 @@ Window {
                                 id: codecRow
                                 anchors.centerIn: parent
                                 spacing: 5
-                                Text {
+                                Text { textFormat: Text.PlainText
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: player.quality.codecName
                                     color: "white"
                                     font.pixelSize: (11) * Appearance.fontScale
                                     font.weight: Font.DemiBold
                                 }
-                                Text {
+                                Text { textFormat: Text.PlainText
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: player.quality.codecBadge
                                     color: Qt.rgba(1, 1, 1, 0.55)
@@ -354,6 +358,7 @@ Window {
                 SettingsPanel {
                     anchors.fill: parent
                     controller: player
+                    motionController: motion
                     accent: window.accent
                     open: window.settingsOpen
                 }
@@ -397,7 +402,7 @@ Window {
                     onSeekRequested: (fraction) => player.seekFraction(fraction)
                 }
 
-                Text {
+                Text { textFormat: Text.PlainText
                     id: timeLeft
                     anchors.left: parent.left
                     anchors.verticalCenter: seek.verticalCenter
@@ -406,7 +411,7 @@ Window {
                     font.pixelSize: (11) * Appearance.fontScale
                     font.family: "Consolas"
                 }
-                Text {
+                Text { textFormat: Text.PlainText
                     id: timeRight
                     anchors.right: parent.right
                     anchors.verticalCenter: seek.verticalCenter
@@ -533,7 +538,7 @@ Window {
                     source: player.coverUrl; fillMode: Image.PreserveAspectCrop
                     asynchronous: true; visible: source !== ""
                 }
-                Text {
+                Text { textFormat: Text.PlainText
                     anchors.centerIn: parent; visible: player.coverUrl === ""
                     text: "♫"; color: Qt.rgba(1, 1, 1, 0.70); font.pixelSize: 38
                 }
@@ -566,7 +571,7 @@ Window {
                 z: 1
             }
 
-            Text {
+            Text { textFormat: Text.PlainText
                 anchors.top: parent.top
                 anchors.left: miniDragArea.left
                 anchors.right: miniDragArea.right
@@ -578,7 +583,7 @@ Window {
                 elide: Text.ElideRight
                 z: 2
             }
-            Text {
+            Text { textFormat: Text.PlainText
                 anchors.top: parent.top
                 anchors.topMargin: 39
                 anchors.left: miniDragArea.left
@@ -642,7 +647,7 @@ Window {
             color: "black"
             Behavior on height {
                 NumberAnimation {
-                    duration: Motion.scene
+                    duration: Motion.reduced ? 0 : Motion.scene
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: Motion.emphasizedDecelerate
                 }
@@ -656,7 +661,7 @@ Window {
             color: "black"
             Behavior on height {
                 NumberAnimation {
-                    duration: Motion.scene
+                    duration: Motion.reduced ? 0 : Motion.scene
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: Motion.emphasizedDecelerate
                 }
@@ -692,17 +697,17 @@ Window {
                     height: width; radius: width / 2
                     color: Qt.rgba(window.accent.r, window.accent.g, window.accent.b, 0.16)
                 }
-                Text {
+                Text { textFormat: Text.PlainText
                     anchors.centerIn: parent; text: "♫"; color: "white"
                     font.pixelSize: window.miniMode ? 34 : 54
                 }
-                Text {
+                Text { textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.bottom; anchors.topMargin: window.miniMode ? 4 : 16
                     text: Strings.appName; color: "white"; font.pixelSize: 18
                     font.letterSpacing: 7; font.weight: Font.DemiBold
                 }
-                Text {
+                Text { textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.bottom; anchors.topMargin: 44
                     visible: !window.miniMode
@@ -739,7 +744,7 @@ Window {
                 border.color: window.accent
                 radius: Motion.cornerRadius
 
-                Text {
+                Text { textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: Strings.dropHere
                     color: "white"
@@ -773,8 +778,8 @@ Window {
     property bool playlistFromLibrary: false
     property int normalWidth: 1180
     property int normalHeight: 760
-    //: 進迷你模式前開著的面板，回來時要還原。
-    property string panelBeforeMini: "playlist"
+    property int normalX: 0
+    property int normalY: 0
 
     function toggleFullscreen() {
         if (miniMode) { toggleMiniMode(); }
@@ -792,22 +797,26 @@ Window {
             miniMode = false;
             width = normalWidth;
             height = normalHeight;
-            // 迷你模式沒有側邊面板的空間，所以進去時收起了；回到一般模式
-            // 就該回到原本的樣子，而不是留給使用者一個空盪盪的右半邊。
-            openPanel = panelBeforeMini;
+            x = Math.max(workAreaX, Math.min(normalX,
+                    workAreaX + workAreaWidth - width));
+            y = Math.max(workAreaY, Math.min(normalY,
+                    workAreaY + workAreaHeight - height));
         } else {
             if (fullScreen) { toggleFullscreen(); }
             cinema = false;
-            panelBeforeMini = openPanel;
-            openPanel = "";
             normalWidth = width; normalHeight = height;
-            miniMode = true; width = 540; height = 180;
+            normalX = x; normalY = y;
+            // 右側面板只在 mini 隱藏；不可覆寫持久化的使用者面板。
+            miniMode = true;
+            width = Math.min(540, workAreaWidth);
+            height = Math.min(180, workAreaHeight);
         }
         player.setMiniMode(miniMode);
     }
 
     function togglePanel(name) {
-        openPanel = (openPanel === name) ? "" : name;
+        if (!miniMode)
+            openPanel = (openPanel === name) ? "" : name;
     }
 
     function openLibraryPlaylist(folder) {
@@ -827,7 +836,7 @@ Window {
     // 模式開啟，根本選不到資料夾。選資料夾在 Qt 6 是獨立的 FolderDialog。
     FolderDialog {
         id: libraryFolderDialog
-        title: "選擇音樂資料夾"
+        title: Strings.chooseMusicFolder
         onAccepted: player.addLibraryFolder(selectedFolder)
     }
 
@@ -887,12 +896,13 @@ Window {
             }
             NumberAnimation {
                 target: startupMark; property: "scale"
-                from: 0.72; to: 1.0; duration: Motion.intro * 0.60
+                from: Motion.reduced ? 1.0 : 0.72
+                to: 1.0; duration: Motion.reduced ? 0 : Motion.intro * 0.60
                 easing.type: Easing.OutBack
                 easing.overshoot: Motion.overshoot
             }
         }
-        PauseAnimation { duration: 180 }
+        PauseAnimation { duration: Motion.reduced ? 0 : 180 }
         NumberAnimation {
             target: startup; property: "opacity"
             from: 1; to: 0; duration: Motion.intro * 0.38
@@ -903,23 +913,35 @@ Window {
 
     // ------------------------------------------------------------ 快捷鍵
 
-    Shortcut { sequence: "Space"; onActivated: player.togglePlay() }
-    Shortcut { sequence: "Right"; onActivated: player.nudge(5) }
-    Shortcut { sequence: "Left"; onActivated: player.nudge(-5) }
-    Shortcut { sequence: "Ctrl+Right"; onActivated: player.playNext() }
-    Shortcut { sequence: "Ctrl+Left"; onActivated: player.playPrevious() }
-    Shortcut { sequence: "Up"; onActivated: player.bumpVolume(0.05) }
-    Shortcut { sequence: "Down"; onActivated: player.bumpVolume(-0.05) }
-    Shortcut { sequence: "M"; onActivated: player.toggleMute() }
+    readonly property bool shortcutAllowed: !window.activeFocusItem ||
+        window.activeFocusItem.consumesPlayerShortcuts !== true
+    readonly property bool textEditing: window.activeFocusItem &&
+        window.activeFocusItem.isTextEditing === true
+
+    Shortcut { sequence: "Space"; enabled: window.shortcutAllowed
+        onActivated: player.togglePlay() }
+    Shortcut { sequence: "Right"; enabled: window.shortcutAllowed; onActivated: player.nudge(5) }
+    Shortcut { sequence: "Left"; enabled: window.shortcutAllowed; onActivated: player.nudge(-5) }
+    Shortcut { sequence: "Ctrl+Right"; enabled: window.shortcutAllowed
+        onActivated: player.playNext() }
+    Shortcut { sequence: "Ctrl+Left"; enabled: window.shortcutAllowed
+        onActivated: player.playPrevious() }
+    Shortcut { sequence: "Up"; enabled: window.shortcutAllowed; onActivated: player.bumpVolume(0.05) }
+    Shortcut { sequence: "Down"; enabled: window.shortcutAllowed; onActivated: player.bumpVolume(-0.05) }
+    Shortcut { sequence: "M"; enabled: window.shortcutAllowed && !window.textEditing
+        onActivated: player.toggleMute() }
     Shortcut { sequence: "Ctrl+M"; onActivated: window.toggleMiniMode() }
-    Shortcut { sequence: "L"; onActivated: window.togglePanel("lyrics") }
-    Shortcut { sequence: "Ctrl+L"; onActivated: window.togglePanel("library") }
-    Shortcut { sequence: "Ctrl+O"; onActivated: libraryFolderDialog.open() }
-    Shortcut { sequence: "P"; onActivated: window.togglePanel("playlist") }
-    Shortcut { sequence: "I"; onActivated: window.togglePanel("quality") }
-    Shortcut { sequence: "E"; onActivated: window.togglePanel("effects") }
-    Shortcut { sequence: "Ctrl+,"; onActivated: window.togglePanel("settings") }
-    Shortcut { sequence: "C"; onActivated: window.cinema = !window.cinema }
+    Shortcut { sequence: "L"; enabled: !window.miniMode && window.shortcutAllowed && !window.textEditing; onActivated: window.togglePanel("lyrics") }
+    Shortcut { sequence: "Ctrl+L"; enabled: !window.miniMode
+        onActivated: window.togglePanel("library") }
+    Shortcut { sequence: "Ctrl+O"; enabled: !window.miniMode
+        onActivated: libraryFolderDialog.open() }
+    Shortcut { sequence: "P"; enabled: !window.miniMode && window.shortcutAllowed && !window.textEditing; onActivated: window.togglePanel("playlist") }
+    Shortcut { sequence: "I"; enabled: !window.miniMode && window.shortcutAllowed && !window.textEditing; onActivated: window.togglePanel("quality") }
+    Shortcut { sequence: "E"; enabled: !window.miniMode && window.shortcutAllowed && !window.textEditing; onActivated: window.togglePanel("effects") }
+    Shortcut { sequence: "Ctrl+,"; enabled: !window.miniMode
+        onActivated: window.togglePanel("settings") }
+    Shortcut { sequence: "C"; enabled: !window.miniMode && window.shortcutAllowed && !window.textEditing; onActivated: window.cinema = !window.cinema }
     Shortcut { sequence: "F11"; onActivated: window.toggleFullscreen() }
     Shortcut {
         sequence: "Escape"

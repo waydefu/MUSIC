@@ -69,23 +69,45 @@ if (-not (Test-Path -LiteralPath (Join-Path $SourceDir 'AURORA.exe'))) {
     exit 1
 }
 
-# 正在執行中的話先請它退場，否則檔案會被鎖住
-$running = Get-Process -Name 'AURORA' -ErrorAction SilentlyContinue
-if ($running) {
-    Write-Step "偵測到 AURORA 正在執行，先關閉它…"
-    $running | Stop-Process -Force
-    Start-Sleep -Milliseconds 900
-}
-
-# --- 複製程式檔案 ---------------------------------------------------------
-
-Write-Step "複製程式檔案到 $InstallDir"
-if (Test-Path -LiteralPath $InstallDir) {
-    # 保留使用者設定（設定存在 %APPDATA%\Aurora，不在這裡），直接整包換掉
-    Remove-Item -LiteralPath $InstallDir -Recurse -Force
-}
+# 先在同一磁碟 staging 並驗證；不要一開始就刪掉仍可用的舊版本。
+# 這讓複製中斷／磁碟不足都能保留原本的安裝。
 New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
-Copy-Item -LiteralPath $SourceDir -Destination $InstallDir -Recurse -Force
+$nonce = [guid]::NewGuid().ToString('N')
+$stageDir = Join-Path $InstallRoot "AURORA-stage-$nonce"
+$backupDir = Join-Path $InstallRoot "AURORA-backup-$nonce"
+$hadOld = Test-Path -LiteralPath $InstallDir
+$shortcutBackups = @{}
+$newShortcuts = New-Object 'System.Collections.Generic.List[string]'
+$uninstallKeyPreviouslyExisted = Test-Path $UninstallKey
+$previousUninstall = if ($uninstallKeyPreviouslyExisted) {
+    Get-ItemProperty -Path $UninstallKey
+} else { $null }
+$associationAttempted = $false
+
+try {
+    Write-Step "預先複製新版程式檔案…"
+    Copy-Item -LiteralPath $SourceDir -Destination $stageDir -Recurse -Force
+    if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'AURORA.exe')) -or
+        -not (Test-Path -LiteralPath (Join-Path $stageDir '_internal'))) {
+        throw '新版程式檔案缺少必要內容，原有安裝未動。'
+    }
+
+    # 只處理此安裝目錄的行程，不能對所有同名 AURORA 行程強制結束。
+    $running = @(Get-Process -Name 'AURORA' -ErrorAction SilentlyContinue | Where-Object {
+        try { [string]::Equals($_.Path, $ExePath, [StringComparison]::OrdinalIgnoreCase) }
+        catch { $false }
+    })
+    foreach ($process in $running) {
+        [void]$process.CloseMainWindow()
+        [void]$process.WaitForExit(4000)
+        if (-not $process.HasExited) {
+            throw 'AURORA 還在執行。請先關閉程式並保存資料，再重新安裝。'
+        }
+    }
+
+    if ($hadOld) { Move-Item -LiteralPath $InstallDir -Destination $backupDir }
+    Move-Item -LiteralPath $stageDir -Destination $InstallDir
+    Write-Step "已將已驗證的新版程式檔案切換至 $InstallDir"
 
 $sizeMb = [math]::Round(
     (Get-ChildItem $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
@@ -119,7 +141,21 @@ function New-AuroraShortcut {
     $link.Save()
 
     $final = Join-Path $Directory $FileName
-    Move-Item -LiteralPath $temp -Destination $final -Force
+    try {
+        if (Test-Path -LiteralPath $final) {
+            $backupName = 'AURORA-link-{0}-{1}.lnk' -f $nonce, $shortcutBackups.Count
+            $shortcutBackup = Join-Path $InstallRoot $backupName
+            Copy-Item -LiteralPath $final -Destination $shortcutBackup -Force
+            $shortcutBackups[$final] = $shortcutBackup
+        } else {
+            [void]$newShortcuts.Add($final)
+        }
+        Move-Item -LiteralPath $temp -Destination $final -Force
+    } finally {
+        if (Test-Path -LiteralPath $temp) {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+    }
     return (Test-Path -LiteralPath $final)
 }
 
@@ -141,14 +177,6 @@ if (-not $NoShortcut) {
     }
 }
 
-# --- 檔案關聯 -------------------------------------------------------------
-
-if (-not $NoAssociate) {
-    & $ExePath --register-file-types
-    Start-Sleep -Milliseconds 800
-    Write-Step "已註冊檔案關聯（MP3 / FLAC / WAV / OGG）"
-}
-
 # --- 解除安裝資訊 ---------------------------------------------------------
 
 $version = '0.2.0'
@@ -168,6 +196,92 @@ Set-ItemProperty -Path $UninstallKey -Name 'UninstallString' `
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') `
           -Destination $InstallDir -Force
 Write-Step "已登錄解除安裝資訊"
+
+    # 註冊最晚執行，最小化 OS-side 副作用可能被後續步驟否決的視窗。
+    if (-not $NoAssociate) {
+        # GUI subsystem executables do not reliably block a naked PowerShell `&`.
+        $associationAttempted = $true
+        $registered = Start-Process -FilePath $ExePath `
+            -ArgumentList '--register-file-types' -Wait -PassThru
+        if ($registered.ExitCode -ne 0) {
+            throw "檔案關聯註冊失敗（exit $($registered.ExitCode)）"
+        }
+        Write-Step "已註冊檔案關聯（MP3 / FLAC / WAV / OGG）"
+    }
+
+    # 所有必要步驟完成，才可丟棄原版本；設定始終位於獨立 APPDATA。
+    # 已確認安裝成功。舊版備份的清理屬於非必要 housekeeping，清理失敗
+    # 不能反過來觸發 rollback（備份可能已刪到一半）。
+    if (Test-Path -LiteralPath $backupDir) {
+        Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $backupDir) {
+            Write-Host "備份目錄清理未完成：$backupDir（可在關閉程式後刪除）" -ForegroundColor Yellow
+        }
+    }
+    foreach ($shortcutBackup in $shortcutBackups.Values) {
+        Remove-Item -LiteralPath $shortcutBackup -Force -ErrorAction SilentlyContinue
+    }
+} catch {
+    Write-Host "安裝失敗：$($_.Exception.Message)" -ForegroundColor Red
+    if ($associationAttempted -and -not $hadOld -and (Test-Path -LiteralPath $ExePath)) {
+        # 首次安裝的部分 HKCU 註冊不可留下指向不存在 exe 的項目。
+        # 升級安裝的原有關聯指向同一安裝路徑，不應盲目解除註冊。
+        try {
+            $unregistered = Start-Process -FilePath $ExePath `
+                -ArgumentList '--unregister-file-types' -Wait -PassThru
+            if ($unregistered.ExitCode -ne 0) {
+                Write-Host '請確認檔案關聯已清除（解除註冊回傳非零）。' -ForegroundColor Yellow
+            }
+        } catch {
+            Write-Host '檔案關聯回滾失敗，請手動移除 AURORA 的「開啟方式」。' -ForegroundColor Yellow
+        }
+    }
+    foreach ($link in $newShortcuts) {
+        Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($link in $shortcutBackups.Keys) {
+        try { Copy-Item -LiteralPath $shortcutBackups[$link] -Destination $link -Force }
+        catch { Write-Host "捷徑回滾失敗：$link" -ForegroundColor Yellow }
+    }
+    if ($uninstallKeyPreviouslyExisted) {
+        try {
+            New-Item -Path $UninstallKey -Force | Out-Null
+            $oldNames = @($previousUninstall.PSObject.Properties | Where-Object {
+                $_.Name -notmatch '^PS(Path|ParentPath|ChildName|Drive|Provider)$'
+            } | ForEach-Object { $_.Name })
+            foreach ($item in (Get-ItemProperty $UninstallKey).PSObject.Properties) {
+                if ($item.Name -notmatch '^PS' -and $item.Name -notin $oldNames) {
+                    Remove-ItemProperty -Path $UninstallKey -Name $item.Name
+                }
+            }
+            foreach ($name in $oldNames) {
+                Set-ItemProperty -Path $UninstallKey -Name $name -Value $previousUninstall.$name
+            }
+        } catch {
+            Write-Host '解除安裝登錄項目無法完整回滾，請檢查 Windows 設定。' -ForegroundColor Yellow
+        }
+    } elseif (Test-Path $UninstallKey) {
+        Remove-Item -Path $UninstallKey -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    # Move 失敗或後續註冊失敗時復原舊程式。不能留下半安裝版本。
+    if (Test-Path -LiteralPath $backupDir) {
+        if (Test-Path -LiteralPath $InstallDir) {
+            Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Move-Item -LiteralPath $backupDir -Destination $InstallDir
+        Write-Host '舊版程式已復原。' -ForegroundColor Yellow
+    } elseif (-not $hadOld -and (Test-Path -LiteralPath $InstallDir)) {
+        Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    exit 1
+} finally {
+    if (Test-Path -LiteralPath $stageDir) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($shortcutBackup in $shortcutBackups.Values) {
+        Remove-Item -LiteralPath $shortcutBackup -Force -ErrorAction SilentlyContinue
+    }
+}
 
 # --- 完成 -----------------------------------------------------------------
 

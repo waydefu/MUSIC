@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QUrl
+from PySide6.QtCore import QPoint, QRect, Qt, QUrl
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from aurora.bridge.motion import MotionController
@@ -38,27 +40,23 @@ _MIN_WIDTH = 880
 _MIN_HEIGHT = 560
 
 
+def _fit_geometry(rect: QRect, available: QRect, min_width: int, min_height: int) -> QRect:
+    """最小尺寸不能比工作區大，負螢幕座標仍是合法的位置。"""
+    width = min(available.width(), max(min_width, rect.width()))
+    height = min(available.height(), max(min_height, rect.height()))
+    x = min(max(rect.x(), available.left()), available.right() - width + 1)
+    y = min(max(rect.y(), available.top()), available.bottom() - height + 1)
+    return QRect(x, y, width, height)
+
+
 def _restore_window_geometry(config: Config, engine: QQmlApplicationEngine) -> None:
-    """把上次的視窗大小與位置套回去，並夾限在螢幕可用範圍內。
-
-    兩件事以前都沒做：
-
-    **沒有還原。** 只在關閉時存、從不讀，每次開啟都回到 Main.qml 寫死的
-    1180x760，使用者調過的大小完全留不住。
-
-    **沒有夾限。** 這才是「視窗放大就被截掉」的真正原因。Qt 是 DPI 感知的，
-    QML 的尺寸單位是**邏輯**像素；在 125% 縮放的 1920x1080 螢幕上，
-    邏輯桌面其實只有 1536x864。視窗一旦高過 864，底部的播放控制列就整個
-    掉到螢幕外，而且因為視窗無邊框，使用者連拖回來都很難。
-    實測就是這個情況：1442x887 的視窗，底部 23 px 永遠看不到。
-
-    夾限之後，視窗永遠至少完整落在某一個螢幕的工作區內。
-    """
+    """還原常態視窗；迷你模式只有呈現尺寸不同，不覆蓋常態位置及大小。"""
     if not engine.rootObjects():
         return
     window = engine.rootObjects()[0]
+    if not isinstance(window, QQuickWindow):
+        return
     geometry = config.window
-
     screen = None
     if geometry.is_placed:
         screen = QGuiApplication.screenAt(QPoint(geometry.x + 60, geometry.y + 20))
@@ -66,31 +64,83 @@ def _restore_window_geometry(config: Config, engine: QQmlApplicationEngine) -> N
     if screen is None:
         return
     available = screen.availableGeometry()
+    # 使用同一個工作區來夾限，不能把 virtual desktop 當單一螢幕。
+    window.setScreen(screen)
+    window.setProperty("workAreaWidth", available.width())
+    window.setProperty("workAreaHeight", available.height())
+    normal = _fit_geometry(
+        QRect(
+            geometry.x if geometry.is_placed else window.x(),
+            geometry.y if geometry.is_placed else window.y(),
+            geometry.width,
+            geometry.height,
+        ),
+        available,
+        _MIN_WIDTH,
+        _MIN_HEIGHT,
+    )
+    window.setProperty("normalX", normal.x())
+    window.setProperty("normalY", normal.y())
+    window.setProperty("normalWidth", normal.width())
+    window.setProperty("normalHeight", normal.height())
+    target = normal
+    if bool(window.property("miniMode")):
+        target = _fit_geometry(
+            QRect(normal.x(), normal.y(), 540, 180), available, 360, 150
+        )
+    window.setGeometry(target)
 
-    width = max(_MIN_WIDTH, min(geometry.width, available.width()))
-    height = max(_MIN_HEIGHT, min(geometry.height, available.height()))
-    window.setProperty("width", width)
-    window.setProperty("height", height)
+    def refresh_work_area() -> None:
+        current = window.screen()
+        if current is None:
+            return
+        area = current.availableGeometry()
+        window.setProperty("workAreaWidth", area.width())
+        window.setProperty("workAreaHeight", area.height())
+        window.setProperty("workAreaX", area.x())
+        window.setProperty("workAreaY", area.y())
+        if not bool(window.property("fullScreen")):
+            mini = bool(window.property("miniMode"))
+            fitted = _fit_geometry(
+                window.geometry(), area, 360 if mini else _MIN_WIDTH,
+                150 if mini else _MIN_HEIGHT,
+            )
+            if fitted != window.geometry():
+                window.setGeometry(fitted)
 
-    if not geometry.is_placed:
-        return
-    x = min(max(geometry.x, available.left()), available.right() - width + 1)
-    y = min(max(geometry.y, available.top()), available.bottom() - height + 1)
-    window.setProperty("x", x)
-    window.setProperty("y", y)
+    # 只監視當前/已知螢幕；離開全螢幕前的常態尺寸另存於 QML。
+    # 每次螢幕變更時重新連接當前工作區訊號，避免舊螢幕改變位置時誤夾限。
+    current_screen = screen
+    current_screen.availableGeometryChanged.connect(refresh_work_area)
+
+    def screen_changed(new_screen: object) -> None:
+        nonlocal current_screen
+        with contextlib.suppress(RuntimeError, TypeError):
+            current_screen.availableGeometryChanged.disconnect(refresh_work_area)
+        replacement = window.screen()
+        if replacement is not None:
+            current_screen = replacement
+            current_screen.availableGeometryChanged.connect(refresh_work_area)
+            refresh_work_area()
+
+    window.screenChanged.connect(screen_changed)
+    refresh_work_area()
 
 
 def _save_window_geometry(config: Config, engine: QQmlApplicationEngine) -> None:
     if not engine.rootObjects():
         return
     window = engine.rootObjects()[0]
-    # 迷你模式與全螢幕的尺寸是暫時的，存起來會讓下次開啟變成小視窗
-    if bool(window.property("miniMode")) or bool(window.property("fullScreen")):
-        return
-    config.window.x = int(window.property("x"))
-    config.window.y = int(window.property("y"))
-    config.window.width = int(window.property("width"))
-    config.window.height = int(window.property("height"))
+    temporary = bool(window.property("miniMode")) or bool(window.property("fullScreen"))
+    # 迷你/全螢幕關閉時也保存進入前修改過的常態視窗。
+    prefix = "normal" if temporary else ""
+    keys = ("X", "Y", "Width", "Height") if prefix else ("x", "y", "width", "height")
+    x, y, width, height = (int(window.property(prefix + key)) for key in keys)
+    config.window.x = x
+    config.window.y = y
+    config.window.width = width
+    config.window.height = height
+    config.window.placed = True
 
 
 def _openable_paths(candidates: Sequence[str]) -> list[str]:
@@ -183,6 +233,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     _restore_window_geometry(config, engine)
+    window = engine.rootObjects()[0]
+    if isinstance(window, QQuickWindow):
+        motion.bind_window(window, lambda: bool(player.playing))
+        # frameSwapped 在 threaded render loop 可能由算繪執行緒發射。
+        # 只在 GUI thread 更新 Qt property，不從 render thread 呼叫控制器。
+        window.frameSwapped.connect(motion.note_frame, Qt.ConnectionType.QueuedConnection)
     player.start(_openable_paths(options.files))
 
     def shutdown() -> None:

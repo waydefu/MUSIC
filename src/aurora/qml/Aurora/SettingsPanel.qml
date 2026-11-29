@@ -5,6 +5,7 @@ Item {
     id: root
 
     property var controller: null
+    property var motionController: null
     property color accent: "#7B2FF7"
     property bool open: false
 
@@ -32,14 +33,16 @@ Item {
         }
     }
 
-    visible: opacity > 0.01
+    enabled: open
+    visible: open || opacity > 0.01
     opacity: open ? 1.0 : 0.0
-    x: open ? 0 : parent.width * 0.08 * Motion.travel
+    property real slide: open ? 0 : parent.width * 0.08 * Motion.travel
+    transform: Translate { x: root.slide }
 
     Behavior on opacity { NumberAnimation { duration: Motion.panel } }
-    Behavior on x {
+    Behavior on slide {
         NumberAnimation {
-            duration: Motion.panel
+            duration: Motion.reduced ? 0 : Motion.panel
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Motion.emphasizedDecelerate
         }
@@ -49,7 +52,7 @@ Item {
         anchors.fill: parent
         tint: root.accent
 
-        Text {
+        Text { textFormat: Text.PlainText
             id: header
             anchors.top: parent.top
             anchors.left: parent.left
@@ -61,19 +64,30 @@ Item {
             font.weight: Font.DemiBold
         }
 
-        Column {
+        Flickable {
+            id: settingsScroll
             anchors.top: header.bottom
             anchors.topMargin: 24
             anchors.left: parent.left
             anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 16
             anchors.margins: 20
-            spacing: 10
+            contentWidth: width
+            contentHeight: settingsContent.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+                id: settingsContent
+                width: settingsScroll.width
+                spacing: 10
 
             Item {
                 width: parent.width
                 height: Math.max(scaleTitle.implicitHeight, currentLabel.implicitHeight)
 
-                Text {
+                Text { textFormat: Text.PlainText
                     id: scaleTitle
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
@@ -82,7 +96,7 @@ Item {
                     font.pixelSize: 15 * Appearance.fontScale
                     font.weight: Font.DemiBold
                 }
-                Text {
+                Text { textFormat: Text.PlainText
                     id: currentLabel
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
@@ -93,7 +107,7 @@ Item {
                     font.weight: Font.DemiBold
                 }
             }
-            Text {
+            Text { textFormat: Text.PlainText
                 width: parent.width
                 text: "調整後立即套用到播放器的文字，設定會在下次開啟時保留。"
                 color: Qt.rgba(1, 1, 1, 0.46)
@@ -107,6 +121,23 @@ Item {
 
                 Rectangle {
                     id: decreaseButton
+                    activeFocusOnTab: root.open
+                    property bool consumesPlayerShortcuts: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: Strings.decreaseFont
+                    Accessible.onPressAction: root.applyFontScale(
+                        fontSlider.value - 0.05)
+                    Keys.onShortcutOverride: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Space)
+                            event.accepted = true
+                    }
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                            if (!event.isAutoRepeat)
+                                root.applyFontScale(fontSlider.value - 0.05)
+                            event.accepted = true
+                        }
+                    }
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     width: 34
@@ -115,7 +146,7 @@ Item {
                     color: decreaseHover.hovered
                            ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22)
                            : Qt.rgba(1, 1, 1, 0.08)
-                    border.width: 1
+                    border.width: activeFocus ? 2 : 1
                     border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
 
                     Rectangle {
@@ -130,6 +161,7 @@ Item {
                 }
 
                 Slider {
+                    property bool consumesPlayerShortcuts: true
                     id: fontSlider
                     anchors.left: decreaseButton.right
                     anchors.leftMargin: 12
@@ -172,6 +204,23 @@ Item {
 
                 Rectangle {
                     id: increaseButton
+                    activeFocusOnTab: root.open
+                    property bool consumesPlayerShortcuts: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: Strings.increaseFont
+                    Accessible.onPressAction: root.applyFontScale(
+                        fontSlider.value + 0.05)
+                    Keys.onShortcutOverride: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Space)
+                            event.accepted = true
+                    }
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                            if (!event.isAutoRepeat)
+                                root.applyFontScale(fontSlider.value + 0.05)
+                            event.accepted = true
+                        }
+                    }
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     width: 34
@@ -180,7 +229,7 @@ Item {
                     color: increaseHover.hovered
                            ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22)
                            : Qt.rgba(1, 1, 1, 0.08)
-                    border.width: 1
+                    border.width: activeFocus ? 2 : 1
                     border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
 
                     Item {
@@ -216,6 +265,21 @@ Item {
 
                     Rectangle {
                         required property real modelData
+                        activeFocusOnTab: root.open
+                        property bool consumesPlayerShortcuts: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: Strings.fontPreset + " " + Math.round(modelData * 100) + "%"
+                        Accessible.onPressAction: root.applyFontScale(modelData)
+                        Keys.onShortcutOverride: (event) => {
+                            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return)
+                                event.accepted = true
+                        }
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return) {
+                                if (!event.isAutoRepeat) root.applyFontScale(modelData)
+                                event.accepted = true
+                            }
+                        }
                         width: (parent.width - parent.spacing * 3) / 4
                         height: 32
                         radius: 8
@@ -224,12 +288,12 @@ Item {
                         color: selected
                                ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.28)
                                : Qt.rgba(1, 1, 1, presetHover.hovered ? 0.11 : 0.055)
-                        border.width: 1
+                        border.width: activeFocus ? 2 : 1
                         border.color: selected
                                       ? root.accent
                                       : Qt.rgba(1, 1, 1, 0.12)
 
-                        Text {
+                        Text { textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: Math.round(parent.modelData * 100) + "%"
                             color: parent.selected ? "white" : Qt.rgba(1, 1, 1, 0.62)
@@ -243,7 +307,39 @@ Item {
                 }
             }
 
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Qt.rgba(1, 1, 1, 0.10)
+            }
+            Text { textFormat: Text.PlainText
+                width: parent.width
+                text: Strings.motionPreference
+                color: "white"
+                font.pixelSize: 15 * Appearance.fontScale
+            }
+            ComboBox {
+                id: motionChoice
+                width: parent.width
+                model: [Strings.followSystemMotion, Strings.reduceMotion,
+                        Strings.fullMotion]
+                currentIndex: root.motionController ? root.motionController.motionPreference : 0
+                onActivated: {
+                    if (!root.motionController)
+                        return
+                    if (index === 0)
+                        root.motionController.followSystemMotion()
+                    else
+                        root.motionController.setReduceMotion(index === 1)
+                }
+                Accessible.name: Strings.motionPreference
+            }
+
             // ---------------------------------------------------- 檔案關聯
+            Column {
+                width: parent.width
+                spacing: 10
+                visible: root.controller ? root.controller.fileTypesSupported : false
 
             Rectangle {
                 width: parent.width
@@ -251,7 +347,7 @@ Item {
                 color: Qt.rgba(1, 1, 1, 0.10)
             }
 
-            Text {
+            Text { textFormat: Text.PlainText
                 width: parent.width
                 text: "用 AURORA 開啟音樂檔"
                 color: "white"
@@ -259,7 +355,7 @@ Item {
                 font.weight: Font.DemiBold
             }
 
-            Text {
+            Text { textFormat: Text.PlainText
                 width: parent.width
                 text: player.fileTypesRegistered
                       ? "已註冊。在檔案上按右鍵 →「開啟方式」就能選 AURORA。"
@@ -288,7 +384,7 @@ Item {
                                   : root.accent
                     Behavior on color { ColorAnimation { duration: Motion.hover } }
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: player.fileTypesRegistered ? "移除關聯" : "註冊檔案關聯"
                         color: "white"
@@ -312,7 +408,7 @@ Item {
                     border.color: Qt.rgba(1, 1, 1, 0.12)
                     Behavior on color { ColorAnimation { duration: Motion.hover } }
 
-                    Text {
+                    Text { textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: "設為預設…"
                         color: Qt.rgba(1, 1, 1, 0.85)
@@ -323,13 +419,15 @@ Item {
                 }
             }
 
-            Text {
+            Text { textFormat: Text.PlainText
                 width: parent.width
                 text: "「設為預設」會開啟 Windows 的預設應用程式設定。"
                       + "Windows 10 之後只有你本人能指定預設播放器，程式自己設會被系統重設。"
                 color: Qt.rgba(1, 1, 1, 0.32)
                 font.pixelSize: 10 * Appearance.fontScale
                 wrapMode: Text.WordWrap
+            }
+            }
             }
         }
     }

@@ -18,16 +18,13 @@ from aurora.core.constants import (
     BAR_DECAY,
     CLIP_RUN_LENGTH,
     CLIP_THRESHOLD,
-    FAKE_LOSSLESS_CUTOFF_HZ,
     FFT_SIZE,
     PEAK_GRAVITY,
     PEAK_HOLD_SEC,
     ROLLING_MAX_DECAY,
     ROLLOFF_ANALYSIS_LIMIT_RATIO,
     ROLLOFF_FLOOR_DB,
-    ROLLOFF_LIMITED_LABEL,
     ROLLOFF_MIN_FRAMES,
-    ROLLOFF_TIERS,
     SPECTRUM_BARS,
     SPECTRUM_FREQ_MAX,
     SPECTRUM_FREQ_MIN,
@@ -184,13 +181,18 @@ class SpectrumProcessor:
 class RolloffAnalyzer:
     """累積長窗平均頻譜，量測這首歌實際的頻譜截止頻率。
 
-    這是真正從 PCM 量出來的音質指標 —— 它抓得到「副檔名是 FLAC，
-    但其實是 128kbps MP3 轉檔」這種假無損檔案。
+    截止頻率是觀測到的「內容頻寬」，不是編碼歷史：例如刻意低通的
+    無損母帶和經有損壓縮的音訊都可能缺少高頻，不能單由截止推斷轉碼。
     """
 
-    def __init__(self, sample_rate: int, fft_size: int = ANALYSIS_FFT_SIZE) -> None:
+    def __init__(
+        self, sample_rate: int, fft_size: int = ANALYSIS_FFT_SIZE, *, channels: int = 1
+    ) -> None:
         self._sample_rate = sample_rate
         self._fft_size = fft_size
+        if channels <= 0:
+            raise ValueError("channels 必須是正整數")
+        self._channels = channels
         self._window = np.hanning(fft_size).astype(np.float32)
         self._accumulator = np.zeros(fft_size // 2 + 1, dtype=np.float64)
         self._pending = np.zeros(0, dtype=np.float32)
@@ -205,18 +207,30 @@ class RolloffAnalyzer:
         self._pending = np.zeros(0, dtype=np.float32)
         self._frames = 0
 
-    def feed(self, mono: FloatArray) -> None:
-        """餵入單聲道 PCM。內部自行切窗，呼叫端不必對齊。"""
-        if mono.size:
-            self._pending = np.concatenate((self._pending, mono.astype(np.float32, copy=False)))
+    def discontinue(self) -> None:
+        """上游有 dropped/overwritten frames，未滿窗的資料不能跨缺口補接。"""
+        self._pending = np.zeros(0, dtype=np.float32)
 
-        while self._pending.size >= self._fft_size:
-            block = self._pending[: self._fft_size]
-            self._pending = self._pending[self._fft_size :]
-            # 近乎靜音的區塊不計入，否則會把平均頻譜整個壓低
-            if float(np.sqrt(np.mean(np.square(block)))) < _ANALYSIS_MIN_RMS:
+    def feed(self, interleaved: FloatArray) -> None:
+        """逐聲道頻譜能量平均，避免 L=-R 的高頻被單聲道相消。
+
+        不在音訊回呼中執行；此處的每次 FFT 與 buffer 配置屬 UI 分析路徑。
+        """
+        usable = (interleaved.size // self._channels) * self._channels
+        if usable:
+            self._pending = np.concatenate((
+                self._pending, interleaved[:usable].astype(np.float32, copy=False)
+            ))
+
+        window_samples = self._fft_size * self._channels
+        while self._pending.size >= window_samples:
+            block = self._pending[:window_samples].reshape(self._fft_size, self._channels)
+            self._pending = self._pending[window_samples:]
+            if float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) < _ANALYSIS_MIN_RMS:
                 continue
-            magnitude = np.abs(np.fft.rfft(block * self._window))
+            spectrum = np.fft.rfft(block * self._window[:, None], axis=0)
+            # L/R 能量加總不會把反相、偏相的真實高頻抵銷掉。
+            magnitude = np.sqrt(np.mean(np.abs(spectrum) ** 2, axis=1))
             self._accumulator += magnitude
             self._frames += 1
 
@@ -273,50 +287,28 @@ def classify_rolloff(
     source_sample_rate: int,
     analysis_sample_rate: int | None = None,
 ) -> RolloffResult:
-    """把截止頻率對照成品質級距，並判斷是否為假無損。
+    """描述截止頻率及量測限制，不推斷音訊的原始碼率／轉碼歷史。
 
     ``analysis_sample_rate`` 是**量測當下**的取樣率（引擎的，不是檔案的）。
-    引擎被對齊到比來源低的端點時，高頻在進分析器之前就被重取樣濾掉了，
-    這時拿量到的截止去查表會得到「12 kHz ⇒ 96 kbps 以下」這種完全錯誤的
-    結論，甚至反過來指控一個真無損檔案是轉檔的。回報過的案例：端點短暫報出
-    24 kHz、引擎跟著切下去，一首 320 kbps 的 MP3 就被標成「96 kbps 以下」。
-    不傳這個參數時行為與以前完全相同。
+    引擎被對齊到比來源低的端點時，高頻在進分析器之前已被重取樣濾掉；
+    即使量到截止頻率，也只應註記分析取樣率的限制，不把低截止硬套成
+    「96 kbps 以下」等缺乏證據的歷史編碼結論。
     """
-    # 撞到天花板時，量到的截止是**下界**而不是實際值：真正的截止只會更高。
-    # 下界本身就落在最高級距時（例：96 kHz 來源跑在 48 kHz 引擎上，天花板
-    # 24 kHz），「至少到 20.5 kHz」這個結論仍然成立，照常判定；只有下界落在
-    # 較低級距時，查表才會把分析鏈的限制誤讀成「來源只有這麼好」。
-    if (
+    if not np.isfinite(cutoff_hz) or cutoff_hz < 0.0:
+        raise ValueError("頻譜截止必須為有限非負數")
+    limited = (
         analysis_sample_rate is not None
-        and cutoff_hz < ROLLOFF_TIERS[0][0]
         and _analysis_ceiling_reached(cutoff_hz, source_sample_rate, analysis_sample_rate)
-    ):
-        return RolloffResult(
-            enough_data=True,
-            cutoff_hz=cutoff_hz,
-            label=ROLLOFF_LIMITED_LABEL,
-            analysis_limited=True,
-        )
-
-    label = ROLLOFF_TIERS[-1][1]
-    estimated: int | None = ROLLOFF_TIERS[-1][2]
-    for threshold, tier_label, kbps in ROLLOFF_TIERS:
-        if cutoff_hz >= threshold:
-            label, estimated = tier_label, kbps
-            break
-
-    nyquist = source_sample_rate / 2.0
-    suspected = (
-        lossless_container
-        and nyquist > FAKE_LOSSLESS_CUTOFF_HZ
-        and cutoff_hz < FAKE_LOSSLESS_CUTOFF_HZ
     )
+    # 無損容器裡純音、人聲或 band-limited 母帶可能天然沒有高頻；
+    # FFT 截止只描述內容，不能單憑它反推編碼碼率或轉碼歷史。
     return RolloffResult(
         enough_data=True,
         cutoff_hz=cutoff_hz,
-        label=label,
-        estimated_kbps=estimated,
-        suspected_transcode=suspected,
+        label="受分析取樣率限制，僅知最低高頻範圍" if limited else "內容頻寬量測（非編碼證明）",
+        estimated_kbps=None,
+        suspected_transcode=False,
+        analysis_limited=limited,
     )
 
 
@@ -343,12 +335,24 @@ class LevelMeter:
         self._peak = 0.0
         self._clipped = 0
         self._run = 0
+        self._hot_frames = 0
+        self._total_frames = 0
+        self._longest_clipped_run = 0
+        self._overrange_samples = 0
 
     def reset(self) -> None:
         self._square_sum = 0.0
         self._samples = 0
         self._peak = 0.0
         self._clipped = 0
+        self._run = 0
+        self._hot_frames = 0
+        self._total_frames = 0
+        self._longest_clipped_run = 0
+        self._overrange_samples = 0
+
+    def discontinue(self) -> None:
+        """分析資料有缺口：clipping 事件不能跨缺失框接續。"""
         self._run = 0
 
     def feed(self, samples: FloatArray, channels: int = 1) -> None:
@@ -361,9 +365,13 @@ class LevelMeter:
         self._square_sum += float(np.sum(np.square(frames, dtype=np.float64)))
         self._samples += int(usable)
         self._peak = max(self._peak, float(magnitude.max()))
+        self._total_frames += frames.shape[0]
+        hot = (magnitude >= CLIP_THRESHOLD).any(axis=1)
+        self._hot_frames += int(np.count_nonzero(hot))
+        self._overrange_samples += int(np.count_nonzero(magnitude > 1.0))
         # 任一聲道撞頂，這一框就算撞頂。連段以「框」計，所以左右同時撞頂
         # 不會被算成兩次。
-        self._count_clipping(np.asarray((magnitude >= CLIP_THRESHOLD).any(axis=1), dtype=np.bool_))
+        self._count_clipping(np.asarray(hot, dtype=np.bool_))
 
     def _count_clipping(self, hot: npt.NDArray[np.bool_]) -> None:
         """數出長度達 ``CLIP_RUN_LENGTH`` 的滿刻度連段，狀態跨區塊延續。
@@ -382,8 +390,11 @@ class LevelMeter:
             # 這裡只看「接上之後是不是剛好跨過門檻」。
             carried = self._run
             lengths[0] += carried
+            self._longest_clipped_run = max(self._longest_clipped_run, int(lengths[0]))
             if carried >= CLIP_RUN_LENGTH:
                 lengths[0] = 0
+        if lengths.size:
+            self._longest_clipped_run = max(self._longest_clipped_run, int(lengths.max()))
         self._clipped += int(np.count_nonzero(lengths >= CLIP_RUN_LENGTH))
         # 這一塊結尾還在撞頂的話，把連段長度帶到下一塊。
         if hot[-1]:
@@ -399,6 +410,10 @@ class LevelMeter:
                 peak_db=-math.inf,
                 dynamic_range_db=0.0,
                 clipped_runs=0,
+                hot_frames=0,
+                total_frames=0,
+                longest_clipped_run=0,
+                overrange_samples=0,
             )
         rms = math.sqrt(self._square_sum / self._samples)
         rms_db = 20.0 * math.log10(max(rms, _EPS))
@@ -408,4 +423,8 @@ class LevelMeter:
             peak_db=peak_db,
             dynamic_range_db=max(0.0, peak_db - rms_db),
             clipped_runs=self._clipped,
+            hot_frames=self._hot_frames,
+            total_frames=self._total_frames,
+            longest_clipped_run=self._longest_clipped_run,
+            overrange_samples=self._overrange_samples,
         )

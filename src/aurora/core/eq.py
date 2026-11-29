@@ -62,7 +62,8 @@ biquad 是整個預算的 6.5 倍，不是「有點慢」而是完全不可行�
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import partial
 
 import numpy as np
 import numpy.typing as npt
@@ -86,6 +87,16 @@ _CONVERGED_DB = 0.05
 _USABLE_NYQUIST_RATIO = 0.95
 
 
+def _usable_band_indices(sample_rate: int) -> tuple[int, ...]:
+    """Only controls representable below this device rate's Nyquist guard."""
+    if sample_rate <= 0:
+        return tuple(range(len(EQ_BAND_HZ)))
+    return tuple(
+        i for i, freq in enumerate(EQ_BAND_HZ)
+        if freq <= sample_rate * 0.5 * _USABLE_NYQUIST_RATIO
+    )
+
+
 def design_kernel(
     gains_db: Sequence[float],
     sample_rate: int,
@@ -107,6 +118,16 @@ def design_kernel(
     gains = np.clip(np.asarray(gains_db, dtype=np.float64), -EQ_GAIN_LIMIT_DB, EQ_GAIN_LIMIT_DB)
     if gains.size != len(EQ_BAND_HZ):
         raise ValueError(f"需要 {len(EQ_BAND_HZ)} 段增益，收到 {gains.size}")
+    if not np.isfinite(gains).all():
+        raise ValueError("EQ 增益必須是有限數值")
+
+    # Upper-band UI controls do not exist acoustically at low sample rates;
+    # including them in the global preamp quietly attenuates *all* audible
+    # bands (e.g. 16 kHz +12 dB on a 16 kHz output yielded -12 dB overall).
+    valid = _usable_band_indices(sample_rate)
+    if not valid:
+        return np.eye(1, taps, taps // 2, dtype=np.float64).reshape(-1)
+    gains = gains[list(valid)]
 
     # 自動餘裕：整條曲線先減掉最大的正增益。
     desired = gains - max(0.0, float(gains.max()))
@@ -121,7 +142,7 @@ def design_kernel(
     # 等同低／高頻棚架）。沒有錨點的話，修正 31 Hz 時被抬高的控制點會把 DC
     # 一帶推過 0 dB（實測低音棚架 +1.25 dB），最後的峰值正規化再把整條曲線
     # 一起壓下去 —— 形狀是對的，卻平白多了 1 dB 的 preamp。
-    bands = np.asarray((1.0, *EQ_BAND_HZ, nyquist), dtype=np.float64)
+    bands = np.asarray((1.0, *(EQ_BAND_HZ[i] for i in valid), nyquist), dtype=np.float64)
     desired = np.concatenate(([desired[0]], desired, [desired[-1]]))
     anchors = np.zeros(bands.size, dtype=bool)
     anchors[0] = anchors[-1] = True
@@ -196,6 +217,9 @@ class GraphicEqualizer:
         # Convolution history belongs to the callback. UI/reset paths request a
         # generation change instead of mutating this buffer concurrently.
         self._tail: npt.NDArray[np.float64] | None = None
+        self._fft_input: npt.NDArray[np.float64] | None = None
+        self._fft_spectrum: npt.NDArray[np.complex128] | None = None
+        self._fft_output: npt.NDArray[np.float64] | None = None
 
     # ------------------------------------------------------------ 設定
 
@@ -206,12 +230,23 @@ class GraphicEqualizer:
     @property
     def headroom_db(self) -> float:
         """自動套用的 preamp（dB，永遠 ≤ 0）。UI 顯示用。"""
-        return -max(0.0, max(self._gains))
+        return self.headroom_db_at(self._sample_rate)
+
+    def headroom_db_at(self, sample_rate: int) -> float:
+        """Query effective headroom before prepare/device activation as well."""
+        valid = _usable_band_indices(sample_rate)
+        return -max(0.0, max((self._gains[i] for i in valid), default=0.0))
 
     @property
     def is_flat(self) -> bool:
         """全部為 0 dB。此時 :meth:`process` 直接返回，不做任何運算。"""
-        return not any(abs(value) > 1e-6 for value in self._gains)
+        return self.is_flat_at(self._sample_rate)
+
+    def is_flat_at(self, sample_rate: int) -> bool:
+        """Query active controls without requiring a prepared DSP workspace."""
+        return not any(
+            abs(self._gains[i]) > 1e-6 for i in _usable_band_indices(sample_rate)
+        )
 
     def set_gains(self, gains_db: Sequence[float]) -> None:
         """設定各段增益並發布不可變核心。**只能從主執行緒呼叫。**
@@ -225,6 +260,8 @@ class GraphicEqualizer:
         )
         if len(clipped) != len(EQ_BAND_HZ):
             raise ValueError(f"需要 {len(EQ_BAND_HZ)} 段增益，收到 {len(clipped)}")
+        if not all(np.isfinite(value) for value in clipped):
+            raise ValueError("EQ 增益必須是有限數值")
         if clipped == self._gains:
             return
 
@@ -253,6 +290,9 @@ class GraphicEqualizer:
         self._nfft = 1 << (max_frames + self._taps - 1).bit_length()
         self._max_frames = max_frames
         self._tail = np.zeros((channels, self._taps - 1), dtype=np.float64)
+        self._fft_input = np.zeros(self._nfft, dtype=np.float64)
+        self._fft_spectrum = np.empty(self._nfft // 2 + 1, dtype=np.complex128)
+        self._fft_output = np.empty(self._nfft, dtype=np.float64)
 
         _, generation = self._published
         spectrum = self._design() if not self.is_flat else None
@@ -266,16 +306,49 @@ class GraphicEqualizer:
         spectrum, generation = self._published
         self._published = (spectrum, generation + 1)
 
+    def reset_for_callback(self) -> None:
+        """Clear history immediately on audio-thread hard-bypass re-entry.
+
+        No new control publication is made: the graph deliberately processes
+        the already captured kernel/generation for the whole current block.
+        ``reset()`` instead requests a new generation for a stopped transport
+        and is recaptured by ``DspGraph.reset()`` before playback resumes.
+        """
+        if self._tail is not None:
+            self._tail.fill(0.0)
+
     @property
     def latency_frames(self) -> int:
         """線性相位對稱核心的群延遲。全平時沒有處理，也就沒有延遲。"""
         return 0 if self.is_flat else (self._taps - 1) // 2
 
+    @property
+    def tail_frames(self) -> int:
+        """Causal FIR continuation beyond its declared group delay."""
+        return 0 if self.is_flat else (self._taps - 1) // 2
+
     def process(self, buf: FloatArray) -> None:
         # 一次讀出完整 immutable publication；整個 callback 都固定用這版。
-        spectrum, generation = self._published
+        self._process_snapshot(self._published, buf)
+
+    def snapshot_process(self) -> Callable[[FloatArray], None]:
+        """Capture the EQ kernel together with spatial/reflection control state."""
+        return partial(self._process_snapshot, self._published)
+
+    def _process_snapshot(
+        self,
+        publication: tuple[npt.NDArray[np.complex128] | None, int],
+        buf: FloatArray,
+    ) -> None:
+        spectrum, generation = publication
         tail = self._tail
-        if spectrum is None or tail is None:
+        fft_input = self._fft_input
+        fft_spectrum = self._fft_spectrum
+        fft_output = self._fft_output
+        if (
+            spectrum is None or tail is None or fft_input is None
+            or fft_spectrum is None or fft_output is None
+        ):
             return
 
         frames = buf.size // self._channels
@@ -294,12 +367,15 @@ class GraphicEqualizer:
             chunk = view[frame_start : frame_start + self._max_frames]
             chunk_frames = chunk.shape[0]
             for channel in range(self._channels):
-                channel_spectrum = np.fft.rfft(chunk[:, channel], self._nfft)
-                convolved = np.fft.irfft(channel_spectrum * spectrum, self._nfft)
+                fft_input[:chunk_frames] = chunk[:, channel]
+                fft_input[chunk_frames:] = 0.0
+                np.fft.rfft(fft_input, out=fft_spectrum)
+                fft_spectrum *= spectrum
+                np.fft.irfft(fft_spectrum, n=self._nfft, out=fft_output)
                 overlap = tail[channel]
-                convolved[: overlap.size] += overlap
-                chunk[:, channel] = convolved[:chunk_frames].astype(np.float32)
-                new_tail = convolved[chunk_frames : chunk_frames + overlap.size]
+                fft_output[: overlap.size] += overlap
+                chunk[:, channel] = fft_output[:chunk_frames]
+                new_tail = fft_output[chunk_frames : chunk_frames + overlap.size]
                 overlap[: new_tail.size] = new_tail
                 overlap[new_tail.size :] = 0.0
 

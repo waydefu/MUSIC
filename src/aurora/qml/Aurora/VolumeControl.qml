@@ -27,9 +27,35 @@ Row {
 
     Item {
         id: slider
+        objectName: "volumeSlider"
         width: 90
         height: 34
         anchors.verticalCenter: parent.verticalCenter
+        activeFocusOnTab: enabled && visible
+        property bool consumesPlayerShortcuts: true
+        Accessible.role: Accessible.Slider
+        Accessible.name: Strings.volume
+        Accessible.description: Math.round((root.muted ? 0 : root.value) * 100) + "%"
+        Accessible.onIncreaseAction: slider._adjust(0.05)
+        Accessible.onDecreaseAction: slider._adjust(-0.05)
+
+        function _adjust(amount) {
+            root.volumeChanged(Math.max(0, Math.min(1, root.value + amount)));
+        }
+
+        Keys.onShortcutOverride: function(event) {
+            if (event.key === Qt.Key_Left || event.key === Qt.Key_Right ||
+                event.key === Qt.Key_Home || event.key === Qt.Key_End)
+                event.accepted = true;
+        }
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Left) slider._adjust(-0.05);
+            else if (event.key === Qt.Key_Right) slider._adjust(0.05);
+            else if (event.key === Qt.Key_Home) root.volumeChanged(0);
+            else if (event.key === Qt.Key_End) root.volumeChanged(1);
+            else return;
+            event.accepted = true;
+        }
 
         readonly property bool active: hover.hovered || drag.active
         readonly property real shown: root.muted ? 0.0 : root.value
@@ -54,6 +80,16 @@ Row {
         }
 
         Rectangle {
+            anchors.fill: track
+            anchors.margins: -5
+            radius: height / 2
+            color: "transparent"
+            border.color: root.accent
+            border.width: 2
+            visible: slider.activeFocus
+        }
+
+        Rectangle {
             x: track.width * slider.shown - width / 2
             anchors.verticalCenter: track.verticalCenter
             width: slider.active ? 12 : 8
@@ -61,7 +97,7 @@ Row {
             radius: width / 2
             color: "white"
             Behavior on width { NumberAnimation { duration: Motion.hover } }
-            Behavior on x { NumberAnimation { duration: Motion.short2 } }
+                Behavior on x { NumberAnimation { duration: Motion.reduced ? 0 : Motion.short2 } }
         }
 
         Rectangle {

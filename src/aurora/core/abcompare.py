@@ -32,8 +32,6 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
-from aurora.core.dsp import mix_to_mono
-
 FloatArray = npt.NDArray[np.float32]
 
 #: 音量匹配與相關性計算的靜音門檻。低於此值視為沒有訊號，
@@ -67,8 +65,12 @@ class AbResult:
 
     @property
     def level_matched(self) -> bool:
-        """是否滿足章程 §15 的「A/B 音量差 ≤0.5 dB」。"""
-        return abs(self.rms_delta_db) <= 0.5
+        """有效、非靜音的比較才可宣稱音量差 ≤0.5 dB。"""
+        return (
+            self.frames > 0
+            and math.isfinite(self.rms_delta_db)
+            and abs(self.rms_delta_db) <= 0.5
+        )
 
 
 def _rms(samples: FloatArray) -> float:
@@ -126,33 +128,37 @@ def estimate_latency_frames(
     猜錯的延遲比沒有延遲更難除錯 —— 它會讓所有下游的對齊都歪掉，
     而且沒有任何症狀指向這裡。真實音樂夠不規則，正常都量得出來。
 
-    只在單聲道混音上做（延遲是所有聲道共同的），並用 FFT 做互相關 ——
-    直接迴圈是 O(n × lag)，在 8192 的搜尋範圍下慢到不能放進測試。
+    各聲道分別做 FFT 互相關、再累加同一 lag 的相關量。不可先平均成
+    ``(L+R)/2``：完全反相的立體聲節目會被抵銷成靜音，即使真實延遲
+    明確存在也量不到。直接迴圈是 O(n × lag)，故仍採 FFT。
     """
-    ref_mono = mix_to_mono(reference, channels)
-    proc_mono = mix_to_mono(processed, channels)
-    length = min(ref_mono.size, proc_mono.size)
+    if channels <= 0:
+        raise ValueError("channels 必須是正整數")
+    length = min(reference.size // channels, processed.size // channels)
     if length == 0:
         return None
 
-    ref_mono = ref_mono[:length].astype(np.float64)
-    proc_mono = proc_mono[:length].astype(np.float64)
-    if _rms(ref_mono.astype(np.float32)) < _SILENCE_RMS:
+    ref = reference[:length * channels].reshape(length, channels).astype(np.float64)
+    proc = processed[:length * channels].reshape(length, channels).astype(np.float64)
+    if _rms(ref.astype(np.float32)) < _SILENCE_RMS:
         return None
-    if _rms(proc_mono.astype(np.float32)) < _SILENCE_RMS:
+    if _rms(proc.astype(np.float32)) < _SILENCE_RMS:
         return None
 
     max_lag = min(max_lag_frames, length - 1)
     if max_lag <= 0:
         return None
 
-    ref_centred = ref_mono - ref_mono.mean()
-    proc_centred = proc_mono - proc_mono.mean()
-
     # 補零到兩倍長度以上，避免 FFT 的循環卷積把尾巴繞回開頭變成假峰值。
     size = 1 << (2 * length - 1).bit_length()
-    spectrum = np.conj(np.fft.rfft(ref_centred, size)) * np.fft.rfft(proc_centred, size)
-    correlation = np.fft.irfft(spectrum, size)[: max_lag + 1]
+    correlation = np.zeros(max_lag + 1, dtype=np.float64)
+    for channel in range(channels):
+        ref_centred = ref[:, channel] - ref[:, channel].mean()
+        proc_centred = proc[:, channel] - proc[:, channel].mean()
+        spectrum = np.conj(np.fft.rfft(ref_centred, size)) * np.fft.rfft(
+            proc_centred, size
+        )
+        correlation += np.fft.irfft(spectrum, size)[: max_lag + 1]
 
     best_lag = int(np.argmax(correlation))
     best = float(correlation[best_lag])
@@ -174,8 +180,8 @@ def estimate_latency_frames(
     if span < length // 2:
         return None
     score = _correlation(
-        ref_mono[:span].astype(np.float32),
-        proc_mono[best_lag : best_lag + span].astype(np.float32),
+        ref[:span].astype(np.float32).reshape(-1),
+        proc[best_lag : best_lag + span].astype(np.float32).reshape(-1),
     )
     if score < 0.5:
         return None
@@ -189,8 +195,12 @@ def match_gain_db(reference: FloatArray, processed: FloatArray) -> float:
     """
     ref_rms = _rms(reference)
     proc_rms = _rms(processed)
-    if ref_rms < _SILENCE_RMS or proc_rms < _SILENCE_RMS:
+    if ref_rms < _SILENCE_RMS and proc_rms < _SILENCE_RMS:
         return 0.0
+    if proc_rms < _SILENCE_RMS:
+        return math.inf
+    if ref_rms < _SILENCE_RMS:
+        return -math.inf
     return _to_db(ref_rms / proc_rms)
 
 
@@ -210,9 +220,14 @@ def compare(
     ref, proc = align(reference, processed, latency_frames, channels)
     frames = ref.size // channels
     if frames == 0:
-        return AbResult(0, latency_frames, 0.0, 0.0, 0.0, 0.0)
+        return AbResult(0, latency_frames, 0.0, math.nan, math.nan, 0.0)
 
     gain_db = match_gain_db(ref, proc)
+    if not math.isfinite(gain_db):
+        # 單側靜音絕不能被「匹配」成通過；顯式保留無效差異。
+        return AbResult(frames, latency_frames, gain_db, math.nan, math.nan, 0.0)
+    if _rms(ref) < _SILENCE_RMS or _rms(proc) < _SILENCE_RMS:
+        return AbResult(frames, latency_frames, gain_db, math.nan, math.nan, 0.0)
     matched = proc * (10.0 ** (gain_db / 20.0))
 
     ref_rms, matched_rms = _rms(ref), _rms(matched)

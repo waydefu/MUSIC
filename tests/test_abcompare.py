@@ -113,6 +113,16 @@ def test_estimate_returns_none_on_silence() -> None:
     assert estimate_latency_frames(silence, silence, CHANNELS) is None
 
 
+def test_estimate_latency_preserves_antiphase_stereo_without_mono_cancellation() -> None:
+    rng = np.random.default_rng(123)
+    mono = (rng.standard_normal(4096) * 0.15).astype(np.float32)
+    antiphase = np.column_stack((mono, -mono)).reshape(-1)
+    processed = _delay(antiphase, 150)
+    assert estimate_latency_frames(antiphase, processed, CHANNELS, 512) == 150
+    inphase = np.column_stack((mono, mono)).reshape(-1)
+    assert estimate_latency_frames(inphase, _delay(inphase, 150), CHANNELS, 512) == 150
+
+
 def test_estimate_refuses_to_guess_on_a_periodic_signal() -> None:
     """純音的延遲在數學上無法唯一決定，這時必須回 None 而不是挑一個峰值。
 

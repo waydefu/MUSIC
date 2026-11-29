@@ -18,8 +18,10 @@ Signals
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtQuick import QQuickWindow
 
 from aurora.core.config import Config, QualityPreset
 from aurora.platform import adapter
@@ -85,6 +87,13 @@ class MotionController(QObject):
         self._show_fps = False
         self._last_stamp = time.perf_counter()
         self._sample_start = self._last_stamp
+        self._low_fps_streak = 0
+        self._window: QQuickWindow | None = None
+        self._is_active: Callable[[], bool] = lambda: True
+        self._system_timer = QTimer(self)
+        self._system_timer.setInterval(5000)
+        self._system_timer.timeout.connect(self._refresh_system_motion)
+        self._system_timer.start()
 
     # ------------------------------------------------------------ 畫質
 
@@ -116,7 +125,7 @@ class MotionController(QObject):
     # 個別特效開關 ——— QML 直接綁，不在 QML 裡寫判斷
 
     def _flag(self, name: str) -> bool:
-        if self.reduceMotion and name in ("particles", "chromatic"):
+        if self.reduceMotion and name in ("particles", "chromatic", "grain"):
             return False
         return bool(_PRESETS[self._preset][name])
 
@@ -170,23 +179,64 @@ class MotionController(QObject):
         self.reduceMotionChanged.emit()
         self.presetChanged.emit()
 
+    @Property(int, notify=reduceMotionChanged)
+    def motionPreference(self) -> int:
+        """0=跟隨系統、1=減少動態、2=完整動態。"""
+        return 0 if self._config.reduce_motion is None else (
+            1 if self._config.reduce_motion else 2
+        )
+
+    def _refresh_system_motion(self) -> None:
+        if self._config.reduce_motion is not None:
+            return
+        enabled = adapter().system_animations_enabled()
+        if enabled != self._system_animations:
+            self._system_animations = enabled
+            self.reduceMotionChanged.emit()
+            self.presetChanged.emit()
+
     # ------------------------------------------------------------ FPS
 
     @Property(float, notify=fpsChanged)
     def fps(self) -> float:
         return self._fps
 
-    @Property(bool, constant=True)
+    @Property(bool, notify=fpsChanged)
     def showFps(self) -> bool:
         return self._show_fps
 
     def set_show_fps(self, value: bool) -> None:
-        self._show_fps = value
+        if value != self._show_fps:
+            self._show_fps = value
+            self.fpsChanged.emit()
 
+    def bind_window(self, window: QQuickWindow, is_active: Callable[[], bool]) -> None:
+        self._window = window
+        self._is_active = is_active
+
+    def _fps_gate(self) -> float:
+        screen = self._window.screen() if self._window is not None else None
+        refresh = screen.refreshRate() if screen is not None else 60.0
+        if not 20 <= refresh <= 360:
+            refresh = 60.0
+        return min(_DEGRADE_FPS, refresh * 0.75)
+
+    def _reset_sample(self, now: float) -> None:
+        self._frames = 0
+        self._last_stamp = now
+        self._sample_start = now
+        self._low_fps_streak = 0
+
+    @Slot()
     def note_frame(self) -> None:
         """每個算繪幀呼叫一次。量到持續掉幀就自動降一級畫質。"""
-        self._frames += 1
         now = time.perf_counter()
+        if self._window is not None and (
+            not self._window.isExposed() or not self._is_active()
+        ):
+            self._reset_sample(now)
+            return
+        self._frames += 1
 
         if now - self._last_stamp >= 1.0:
             self._fps = self._frames / (now - self._last_stamp)
@@ -202,14 +252,20 @@ class MotionController(QObject):
         elapsed = now - self._sample_start
         if elapsed < (_WARMUP_FRAMES + _SAMPLE_FRAMES) / 60.0:
             return
-        if self._fps >= _DEGRADE_FPS:
+        if self._fps >= self._fps_gate():
+            self._low_fps_streak = 0
             self._sample_start = now
+            return
+        self._low_fps_streak += 1
+        # 一秒偶發掉幀可能是切歌貼圖上傳；需三個獨立一秒窗持續偏低。
+        if self._low_fps_streak < 3:
             return
 
         lower = _ORDER[min(_ORDER.index(self._preset) + 1, len(_ORDER) - 1)]
         if lower != self._preset:
             self._preset = lower
-            self._config.quality_preset = lower
+            # 降級只對本次 session 生效；下一次啟動仍尊重使用者原預設。
             self.presetChanged.emit()
             self.degraded.emit(self.presetLabel)
         self._sample_start = now
+        self._low_fps_streak = 0

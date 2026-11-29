@@ -49,7 +49,10 @@ def iter_audio_files(roots: list[str] | tuple[str, ...]) -> Iterator[Path]:
                 if entry.is_dir(follow_symlinks=False):
                     if entry.name.lower() not in _SKIP_DIRS and not entry.name.startswith("."):
                         stack.append(Path(entry.path))
-                elif Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS:
+                elif (
+                    entry.is_file(follow_symlinks=True)
+                    and Path(entry.name).suffix.lower() in AUDIO_EXTENSIONS
+                ):
                     yield Path(entry.path)
             except OSError:
                 continue

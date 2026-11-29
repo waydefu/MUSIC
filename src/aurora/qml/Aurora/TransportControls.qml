@@ -52,6 +52,24 @@ Row {
         width: 62
         height: 62
         anchors.verticalCenter: parent.verticalCenter
+        activeFocusOnTab: true
+        property bool consumesPlayerShortcuts: true
+        Accessible.role: Accessible.Button
+        Accessible.name: root.playing ? Strings.pause : Strings.play
+        Accessible.onPressAction: root.playToggled()
+        Keys.onShortcutOverride: (event) => {
+            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
+                || event.key === Qt.Key_Enter)
+                event.accepted = true
+        }
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
+                || event.key === Qt.Key_Enter) {
+                if (!event.isAutoRepeat)
+                    root.playToggled()
+                event.accepted = true
+            }
+        }
 
         // 隨音量脈動的光暈環
         Rectangle {
@@ -71,7 +89,8 @@ Row {
             id: disc
             anchors.fill: parent
             radius: width / 2
-            scale: press.pressed ? 0.93 : (playHover.hovered ? 1.05 : 1.0)
+            scale: Motion.reduced ? 1.0
+                : (press.pressed ? 0.93 : (playHover.hovered ? 1.05 : 1.0))
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Qt.lighter(root.accent, 1.35) }
                 GradientStop { position: 1.0; color: Qt.darker(root.accent, 1.15) }
@@ -79,7 +98,8 @@ Row {
 
             Behavior on scale {
                 NumberAnimation {
-                    duration: press.pressed ? Motion.press : Motion.hover
+                    duration: Motion.reduced ? 0
+                        : (press.pressed ? Motion.press : Motion.hover)
                     easing.type: Easing.OutBack
                     easing.overshoot: Motion.overshoot
                 }
@@ -93,14 +113,14 @@ Row {
                 preferredRendererType: Shape.CurveRenderer
 
                 opacity: root.playing ? 0.0 : 1.0
-                scale: root.playing ? 0.55 : 1.0
-                rotation: root.playing ? -90 : 0
+                scale: Motion.reduced ? 1.0 : (root.playing ? 0.55 : 1.0)
+                rotation: Motion.reduced ? 0 : (root.playing ? -90 : 0)
 
-                Behavior on opacity { NumberAnimation { duration: Motion.icon } }
-                Behavior on rotation { NumberAnimation { duration: Motion.icon } }
+                Behavior on opacity { NumberAnimation { duration: Motion.reduced ? 0 : Motion.icon } }
+                Behavior on rotation { NumberAnimation { duration: Motion.reduced ? 0 : Motion.icon } }
                 Behavior on scale {
                     NumberAnimation {
-                        duration: Motion.icon
+                        duration: Motion.reduced ? 0 : Motion.icon
                         easing.type: Easing.OutBack
                         easing.overshoot: Motion.overshoot
                     }
@@ -118,14 +138,14 @@ Row {
                 anchors.centerIn: parent
                 spacing: 6
                 opacity: root.playing ? 1.0 : 0.0
-                scale: root.playing ? 1.0 : 0.55
-                rotation: root.playing ? 0 : 90
+                scale: Motion.reduced ? 1.0 : (root.playing ? 1.0 : 0.55)
+                rotation: Motion.reduced ? 0 : (root.playing ? 0 : 90)
 
-                Behavior on opacity { NumberAnimation { duration: Motion.icon } }
-                Behavior on rotation { NumberAnimation { duration: Motion.icon } }
+                Behavior on opacity { NumberAnimation { duration: Motion.reduced ? 0 : Motion.icon } }
+                Behavior on rotation { NumberAnimation { duration: Motion.reduced ? 0 : Motion.icon } }
                 Behavior on scale {
                     NumberAnimation {
-                        duration: Motion.icon
+                        duration: Motion.reduced ? 0 : Motion.icon
                         easing.type: Easing.OutBack
                         easing.overshoot: Motion.overshoot
                     }

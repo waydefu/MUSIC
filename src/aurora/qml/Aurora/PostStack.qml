@@ -43,7 +43,7 @@ Item {
         // 雜湊退化成由上往下捲動的斑馬紋。改成 0 → 1024 每約 17 秒循環一次，
         // 平均每個畫面幀前進一格，數值永遠留在整數能精確表示的範圍內。
         NumberAnimation on time {
-            running: root.grainEnabled && root.visible
+            running: root.grainEnabled && root.visible && !Motion.reduced
             from: 0
             to: 1024
             duration: 1024 * 1000 / 60   // 每幀約前進 1

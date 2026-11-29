@@ -455,7 +455,21 @@ def _resample(response: npt.NDArray[np.float64], source_rate: int, target_rate: 
     if source_rate == target_rate:
         return response
     length = max(1, round(response.size * target_rate / source_rate))
-    return np.asarray(np.fft.irfft(np.fft.rfft(response), n=length), dtype=np.float64)
+    spectrum = np.fft.rfft(response)
+    # The shared last frequency bin is treated differently when *either*
+    # transform has an even length: the Nyquist term is self-conjugate, while
+    # an ordinary positive-frequency bin has a distinct negative partner.
+    # Splitting/merging this coefficient prevents a factor-of-two amplitude
+    # error on resampling near the top of the usable frequency range.
+    common = min(response.size, length)
+    if common % 2 == 0:
+        if length > response.size:
+            spectrum[common // 2] *= 0.5
+        elif length < response.size:
+            spectrum[common // 2] *= 2.0
+    # Deliberately no length/source-length scaling: preserve the HRIR impulse
+    # area (DC gain) through up/down sampling, not the periodic signal RMS.
+    return np.asarray(np.fft.irfft(spectrum, n=length), dtype=np.float64)
 
 
 #: 內建合成模型的 profile 名稱。使用者要能明確選它 —— A/B 比較「真人資料
@@ -578,6 +592,11 @@ def load_filters(sample_rate: int, fft_size: int, path: Path | None = None) -> H
         far = _resample(contra[index], source_rate, sample_rate)
         if near.size > limit or far.size > limit:
             # 太長的濾波器會在頻域相乘時繞回框首（見 HRTF_MAX_TAP_RATIO）。
+            return None
+        # A complete archive may still contain a silent HRIR for one virtual
+        # direction/ear; trusting it would silently remove that sound source.
+        # Do not accept such a profile as "measured".
+        if not np.any(near) or not np.any(far):
             return None
         return near, far
 

@@ -4,12 +4,9 @@
 
 ``MEASURED``
     有線／內建裝置 —— 根本沒有藍牙編碼這回事，直接說「無壓縮傳輸」。
-``DERIVED``
-    HFP 通話模式 —— 端點取樣率與編碼是一對一關係（8k=CVSD、16k=mSBC、
-    32k=LC3-SWB），這是推導不是猜測。
 ``INFERRED``
-    A2DP 音樂模式 —— Windows 不提供這項資訊，只能由「耳機支援的編碼」∩
-    「本機 Windows 與藍牙晶片支援的編碼」取優先序最高者，並附上推理依據。
+    A2DP/HFP —— Windows 端點提供 PCM 而不是協商編碼；由耳機能力、主機版本
+    與取樣率推定候選，不能冒充實測或唯一推導。
 
 對照資料全在 ``data/bt_codecs.toml``，新增機型不必改這裡。
 """
@@ -28,7 +25,7 @@ from aurora.core.paths import data_file
 
 @dataclass(frozen=True, slots=True)
 class RadioInfo:
-    """本機藍牙晶片。aptX 只在 Qualcomm 家族上才可能出現。"""
+    """本機藍牙晶片；USB VID 不能證明 codec driver 能力。"""
 
     usb_vid: int | None = None
     name: str = "未知"
@@ -78,7 +75,7 @@ class CodecTable:
     def host_codecs(self, context: HostContext) -> tuple[list[str], list[str]]:
         """回傳（本機支援的編碼, 推理依據）。"""
         codecs = list(self._windows_base)
-        reasons = [f"Windows 保證支援 {'／'.join(self._windows_base)}"]
+        reasons = [f"Windows 系統 codec 候選 {'／'.join(self._windows_base)}；實際依驅動與裝置能力"]
 
         for tier in self._windows_tiers:
             if context.windows_build >= int(tier["min_build"]):
@@ -136,10 +133,12 @@ def default_table() -> CodecTable:
 
 
 def derive_hfp_codec(fmt: AudioFormat | None, table: CodecTable) -> CodecInfo:
-    """HFP 的編碼由端點格式唯一決定，屬於推導而非推定。"""
+    """Infer an HFP codec candidate; PCM rates do not prove negotiation."""
     if fmt is None:
         return CodecInfo("未知", Confidence.UNKNOWN, ("讀不到端點格式",))
 
+    if fmt.channels != 1:
+        return CodecInfo("未知 HFP 編碼", Confidence.UNKNOWN, ("HFP 端點不是單聲道",))
     matched = table.hfp_codec(fmt.sample_rate)
     if matched is None:
         return CodecInfo(
@@ -151,10 +150,10 @@ def derive_hfp_codec(fmt: AudioFormat | None, table: CodecTable) -> CodecInfo:
     codec, label = matched
     return CodecInfo(
         codec,
-        Confidence.DERIVED,
+        Confidence.INFERRED,
         (
-            f"HFP 端點 {fmt.sample_rate} Hz / {fmt.channel_label} ⇒ {codec}（{label}）",
-            "取樣率與 HFP 編碼是一對一關係，非推測",
+            f"HFP 端點 {fmt.sample_rate} Hz / {fmt.channel_label}，候選 {codec}（{label}）",
+            "端點 PCM 格式不是實際藍牙協商結果；Windows 11 可能重新取樣",
         ),
     )
 
@@ -202,6 +201,16 @@ def infer_a2dp_codec(
         )
 
     winner = min(common, key=table.rank)
+    # The 24H2 Adaptive codec is supported on select compatible Qualcomm
+    # radios. The vendor ID cannot prove that a particular driver implements
+    # it, so a concrete winner would misrepresent the negotiated format.
+    if (
+        context.windows_build >= 26100
+        and context.radio.family == "qualcomm"
+        and "aptX Adaptive" in device
+    ):
+        reasons.append("Windows 11 24H2 部分 Qualcomm 裝置可用 aptX Adaptive，但無法由 VID 證實")
+        return CodecInfo(f"{winner} 或 aptX Adaptive", Confidence.INFERRED, tuple(reasons))
     return CodecInfo(winner, Confidence.INFERRED, tuple(reasons))
 
 

@@ -202,7 +202,7 @@ def test_cache_round_trip(tmp_path: Path, generated_dir: Path) -> None:
     assert track is not None
     cache.put(track)
     assert cache.save(target)
-    assert json.loads(target.read_text(encoding="utf-8"))["version"] == 2
+    assert json.loads(target.read_text(encoding="utf-8"))["version"] == 3
 
     reloaded = LibraryCache()
     assert reloaded.load(target)
@@ -210,7 +210,7 @@ def test_cache_round_trip(tmp_path: Path, generated_dir: Path) -> None:
     assert reloaded.tracks[0] == track
 
 
-def test_cache_schema_v2_round_trip(tmp_path: Path) -> None:
+def test_cache_schema_v3_round_trip(tmp_path: Path) -> None:
     """新版快取可獨立於音訊測試素材完成寫入與還原。"""
     source = tmp_path / "Beyonc\N{LATIN SMALL LETTER E WITH ACUTE}.flac"
     source.write_bytes(b"cached metadata")
@@ -220,13 +220,16 @@ def test_cache_schema_v2_round_trip(tmp_path: Path) -> None:
         title="Beyonc\N{LATIN SMALL LETTER E WITH ACUTE}",
         mtime=stat.st_mtime,
         size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        file_dev=stat.st_dev,
+        file_ino=stat.st_ino,
     )
     target = tmp_path / "library.json"
 
     cache = LibraryCache()
     cache.put(track)
     assert cache.save(target)
-    assert json.loads(target.read_text(encoding="utf-8"))["version"] == 2
+    assert json.loads(target.read_text(encoding="utf-8"))["version"] == 3
 
     reloaded = LibraryCache()
     assert reloaded.load(target)
@@ -278,12 +281,12 @@ def test_cache_from_schema_v1_is_discarded_after_path_key_normalization(tmp_path
     assert not LibraryCache().load(target)
 
 
-def test_cache_key_treats_nfc_and_nfd_paths_as_the_same_path() -> None:
-    """APFS 的 NFD 路徑不能讓跨平台共用快取無故失效。"""
+def test_cache_key_does_not_merge_unverified_nfc_and_nfd_paths() -> None:
+    """兩個表示法是否指同檔由實際磁碟判斷；合併兩首不同歌的代價更高。"""
     nfc_path = Path("/Music/Beyonc\N{LATIN SMALL LETTER E WITH ACUTE}.flac")
     nfd_path = Path(unicodedata.normalize("NFD", str(nfc_path)))
 
-    assert _cache_key(nfc_path, 1234.5, 678) == _cache_key(nfd_path, 1234.5, 678)
+    assert _cache_key(nfc_path, 1234.5, 678) != _cache_key(nfd_path, 1234.5, 678)
 
 
 def test_prune_removes_vanished_files(tmp_path: Path, generated_dir: Path) -> None:

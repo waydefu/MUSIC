@@ -20,13 +20,34 @@ Item {
     property bool active: false
     property bool flat: false
     property string tooltip: ""
+    // Main 的全域快捷鍵不得偷走有焦點按鈕上的 Space／方向鍵。
+    property bool consumesPlayerShortcuts: true
 
     signal clicked()
 
     activeFocusOnTab: enabled && visible
     Accessible.role: Accessible.Button
-    Accessible.name: tooltip || icon
+    Accessible.name: tooltip || {
+        "play": Strings.play, "pause": Strings.pause, "prev": Strings.previous,
+        "next": Strings.next, "shuffle": Strings.shuffle,
+        "repeat": Strings.repeat, "repeatOne": Strings.repeat,
+        "mute": Strings.mute, "volume": Strings.mute,
+        "folder": Strings.library, "list": Strings.playlist,
+        "lyrics": Strings.lyrics, "info": Strings.quality,
+        "equalizer": Strings.effects, "settings": Strings.settings,
+        "close": Strings.close, "minimise": Strings.minimise,
+        "mini": Strings.miniMode, "cinema": Strings.cinemaMode,
+        "fullscreen": Strings.fullscreenMode, "back": Strings.library
+    }[icon] || icon
+    Accessible.checkable: icon === "shuffle" || icon === "repeat" ||
+                          icon === "repeatOne"
+    Accessible.checked: root.active
     Accessible.onPressAction: if (root.enabled) root.clicked()
+    Keys.onShortcutOverride: function(event) {
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
+            || event.key === Qt.Key_Enter)
+            event.accepted = true
+    }
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (!event.isAutoRepeat) root.clicked()
@@ -49,12 +70,12 @@ Item {
                ? Qt.rgba(root.glow.r, root.glow.g, root.glow.b, 0.22)
                : Qt.rgba(1, 1, 1, hover.hovered ? 0.13 : 0.0)
         visible: !root.flat || root.active || hover.hovered
-        scale: hover.hovered ? 1.0 : 0.86
+        scale: Motion.reduced ? 1.0 : (hover.hovered ? 1.0 : 0.86)
 
         Behavior on color { ColorAnimation { duration: Motion.hover } }
         Behavior on scale {
             NumberAnimation {
-                duration: Motion.hover
+                duration: Motion.reduced ? 0 : Motion.hover
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Motion.standard
             }
@@ -81,11 +102,11 @@ Item {
         border.width: 1
         border.color: Qt.rgba(root.glow.r, root.glow.g, root.glow.b, 0.45)
         opacity: root.active ? 1.0 : 0.0
-        scale: root.active ? 1.0 : 0.8
+        scale: Motion.reduced ? 1.0 : (root.active ? 1.0 : 0.8)
         Behavior on opacity { NumberAnimation { duration: Motion.icon } }
         Behavior on scale {
             NumberAnimation {
-                duration: Motion.icon
+                duration: Motion.reduced ? 0 : Motion.icon
                 easing.type: Easing.OutBack
                 easing.overshoot: Motion.overshoot
             }
@@ -102,12 +123,14 @@ Item {
         width: 20
         height: 20
         transformOrigin: Item.Center
-        scale: root.iconScale * (mouse.pressed ? 0.88 : (hover.hovered ? 1.10 : 1.0))
+        scale: root.iconScale * (Motion.reduced
+            ? 1.0 : (mouse.pressed ? 0.88 : (hover.hovered ? 1.10 : 1.0)))
         opacity: root.active ? 1.0 : (hover.hovered ? 1.0 : 0.82)
 
         Behavior on scale {
             NumberAnimation {
-                duration: mouse.pressed ? Motion.press : Motion.hover
+                duration: Motion.reduced ? 0
+                    : (mouse.pressed ? Motion.press : Motion.hover)
                 easing.type: Easing.OutQuad
             }
         }
