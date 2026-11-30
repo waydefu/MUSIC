@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: '0.13.9'
       - name: Audit locked dependencies
@@ -66,7 +66,7 @@ jobs:
       # uv 會依 pyproject.toml 的 requires-python 自行取得 3.11。
       # astral-sh/setup-uv v10.3.3 — Node 24；固定到 immutable release commit。
       - name: 安裝 uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: '0.13.9'
           enable-cache: true
@@ -226,7 +226,7 @@ jobs:
 
       - name: 安裝 uv
         # astral-sh/setup-uv v10.3.3 — Node 24；固定到 immutable release commit。
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: '0.13.9'
           enable-cache: true
