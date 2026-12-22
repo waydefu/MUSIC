@@ -21,10 +21,14 @@ Windows 設定裡自己決定，:func:`open_default_apps_settings` 會幫他開�
 **改名前的項目（AURORA）**：使用者可能已經把舊名稱設成預設播放器，而那個
 選擇（``UserChoice``）有雜湊保護，程式改不動。所以註冊時不刪舊的 ProgID，
 而是讓它改指向新的執行檔 —— 雙擊音樂檔照樣會開，不必重選一次。
+**舊執行檔還在就不接手**：有人只是試用新版，或舊版是免安裝的另一份，搶走之後
+再取消註冊就還不回去了。安裝腳本移除舊版之後會再註冊一次，接手發生在那時。
 """
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 import sys
 import winreg
@@ -46,6 +50,9 @@ _CLASSES = r"Software\Classes"
 _LEGACY_NAME = "AURORA"
 _LEGACY_PROG_ID = "AURORA.AudioFile"
 _LEGACY_EXE = "AURORA.exe"
+#: 舊版安裝腳本固定裝在這裡（比對用，小寫）。
+_LEGACY_INSTALL = r"\programs\aurora\aurora.exe"
+_FILE_EXTS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts"
 _LEGACY_CAPABILITIES_KEY = r"Software\AURORA\Capabilities"
 
 
@@ -111,18 +118,24 @@ def _repoint_application(name: str) -> bool:
 def _adopt_legacy_entries() -> None:
     """接手改名前的註冊：保留使用者的預設選擇，收掉會重複出現的清單項目。
 
-    沒有舊 ProgID 就代表這台機器沒註冊過舊版，什麼都不碰 —— AURORA 這個
-    名字很多程式在用，不能看到同名的鍵就當成是自己的。盡力而為：失敗只是
-    舊項目留著，不影響新註冊，所以不回報成錯誤。
+    只碰認得出是自己的：舊 ProgID、使用者的預設選擇仍指名它，或舊安裝路徑
+    底下的 AURORA.exe。AURORA 這個名字很多程式在用，不能看到同名的鍵就當成
+    自己的。盡力而為：失敗只是舊項目留著，不影響新註冊，所以不回報成錯誤。
     """
     legacy = rf"{_CLASSES}\{_LEGACY_PROG_ID}"
-    if not _key_exists(legacy):
-        return
     old_command = _command_of(legacy)
     legacy_application = rf"{_CLASSES}\Applications\{_LEGACY_EXE}"
-    # 同名的 AURORA.exe 可能是別人的程式；和我們的舊 ProgID 指向同一個檔案才算數。
-    if old_command and _command_of(legacy_application) == old_command:
+    application = _command_of(legacy_application)
+    if _is_abandoned(application) and (
+        application == old_command or _LEGACY_INSTALL in application
+    ):
         _repoint_application(_LEGACY_EXE)
+
+    if _key_exists(legacy):
+        if not _is_abandoned(old_command):
+            return
+    elif not _legacy_is_user_choice():
+        return
     with suppress(OSError):
         _set(legacy, None, f"{APP_DISPLAY_NAME} 音訊檔")
         _set(rf"{legacy}\DefaultIcon", None, f"{executable_path()},0")
@@ -136,6 +149,29 @@ def _adopt_legacy_entries() -> None:
         if pointer == _LEGACY_CAPABILITIES_KEY:
             _delete_value(_REGISTERED_APPS, _LEGACY_NAME)
             _delete_tree(_LEGACY_CAPABILITIES_KEY)
+
+
+def _is_abandoned(command: str) -> bool:
+    """命令指向的執行檔已經不在了，或早就是目前這個執行檔。"""
+    if executable_path().lower() in command:
+        return True
+    match = re.match(r'"([^"]+)"', command)
+    return match is not None and not os.path.exists(match.group(1))
+
+
+def _legacy_is_user_choice() -> bool:
+    """有沒有任何音訊格式的預設程式仍指名舊 ProgID（唯讀查詢）。
+
+    取消註冊會把接手過的 ProgID 刪掉，但使用者的選擇還在；重新註冊時
+    要靠它知道該把 ProgID 建回來。
+    """
+    for extension in AUDIO_EXTENSIONS:
+        with suppress(OSError), winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, rf"{_FILE_EXTS}\{extension}\UserChoice"
+        ) as key:
+            if winreg.QueryValueEx(key, "ProgId")[0] == _LEGACY_PROG_ID:
+                return True
+    return False
 
 
 def _remove_legacy_entries() -> None:

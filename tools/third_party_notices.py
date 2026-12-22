@@ -24,11 +24,20 @@ BUNDLED = {
     "pyinstaller": "https://pyinstaller.org",
 }
 
-#: 沒有在 wheel 裡附授權全文、但全文就是本專案 LICENSE.txt 的套件。
+#: 授權全文就是本專案 LICENSE.txt 的套件。wheel 裡頂多附一張 Qt 商業授權的
+#: 說明（只有 Windows 版有），那不是我們採用的條款，附上去反而誤導。
 COVERED_BY_PROJECT_LICENSE = {
     "pyside6": "https://doc.qt.io/qtforpython-6/",
     "shiboken6": "https://doc.qt.io/qtforpython-6/",
 }
+
+#: Python 直譯器自帶、會跟著被收進執行檔，但它的 LICENSE.txt 沒有附全文的函式庫。
+#: 全文放在 packaging/licenses/，因為沒有任何套件的 metadata 可以讀。
+VENDORED = {
+    "OpenSSL 3": ("OpenSSL-3.txt", "Apache-2.0", "https://openssl-library.org"),
+    "libffi": ("libffi.txt", "MIT", "https://sourceware.org/libffi/"),
+}
+LICENSES = Path(__file__).resolve().parents[1] / "packaging" / "licenses"
 
 _HEADER = """\
 第三方授權清單 / Third-party licenses
@@ -41,11 +50,16 @@ Novahusk 本身以 GNU GPL v3.0 釋出，全文見 LICENSE.txt。
 
 """
 
-_QT_NOTE = """\
+_NOTE = """\
 Qt 6（隨 PySide6 附帶的函式庫）
   三擇一授權中，本專案採用 GPL-3.0，全文見 LICENSE.txt。
   Qt 自身使用的第三方元件與授權：https://doc.qt.io/qt-6/licenses-used-in-qt.html
-  對應的原始碼：https://download.qt.io/official_releases/QtForPython/
+  Qt 的原始碼：https://download.qt.io/official_releases/qt/{minor}/{version}/
+  PySide6／Shiboken6 的原始碼：
+  https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-{version}-src/
+
+Python 自帶的其他函式庫（zlib、expat、libmpdec 等）
+  授權見 https://docs.python.org/3.11/license.html
 
 miniaudio 內含的 C 函式庫
   miniaudio（David Reid，公有領域或 MIT-0）、dr_libs（公有領域或 MIT-0）、
@@ -94,7 +108,14 @@ def render() -> str:
         for relative, text in _license_texts(name):
             title = f"{package.metadata['Name']} {package.version} — {relative}"
             sections.append(f"{title}\n{'=' * 70}\n\n{text}")
-    return _HEADER + "\n".join(summary) + "\n\n" + _QT_NOTE + "\n\n".join(sections).rstrip() + "\n"
+    for name, (filename, license_name, url) in VENDORED.items():
+        summary.append(f"  {name} — {license_name} — {url}")
+        text = (LICENSES / filename).read_text(encoding="utf-8")
+        sections.append(f"{name}\n{'=' * 70}\n\n{text}")
+    # Qt 的版本號與 PySide6 相同；原始碼連結跟著版本走，升級時才不會指錯。
+    qt = distribution("pyside6").version
+    note = _NOTE.format(version=qt, minor=qt.rsplit(".", 1)[0])
+    return _HEADER + "\n".join(summary) + "\n\n" + note + "\n\n".join(sections).rstrip() + "\n"
 
 
 if __name__ == "__main__":

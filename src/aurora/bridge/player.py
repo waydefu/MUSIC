@@ -773,6 +773,11 @@ class PlayerController(QObject):
             if self._config.repeat == "off" and not manual:
                 self.playingChanged.emit()
                 return
+            if nxt < 0 and self._config.shuffle:
+                # 這一輪的第一首再往前，會接到順序裡的最後一首。把它挪到
+                # 最前面，否則播完它就到了這一輪的盡頭，其他歌都不會播。
+                order = order[-1:] + order[:-1]
+                nxt = 0
             nxt %= len(order)
 
         self.playIndex(order[nxt])

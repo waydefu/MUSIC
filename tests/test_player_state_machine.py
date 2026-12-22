@@ -211,15 +211,15 @@ def _play_until_round_ends(player: PlayerController) -> list[int]:
     return played
 
 
-@pytest.mark.parametrize("entry", ["toggle", "click", "restore", "append"])
+@pytest.mark.parametrize("entry", ["toggle", "click", "restore", "append", "previous"])
 def test_shuffle_round_plays_every_track_exactly_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entry: str,
 ) -> None:
     """隨機播放（不循環）的一輪必須不漏、不重複。
 
-    以前洗牌不管目前播到哪首，播放時卻從它在洗牌結果中的位置往後走，
-    排在它前面的歌整輪都不會播到。四個入口都會落到清單中段：打開隨機、
-    直接點歌、還原上次的進度、播放途中加歌。
+    洗牌若不管目前播到哪首，播放時卻從它在洗牌結果中的位置往後走，
+    排在它前面的歌整輪都不會播到。前四個入口都會落到清單中段：打開隨機、
+    直接點歌、還原上次的進度、播放途中加歌。最後一個是在第一首按「上一首」。
     """
     _ = QCoreApplication.instance() or QCoreApplication([])
     monkeypatch.setenv("APPDATA", str(tmp_path))
@@ -245,6 +245,9 @@ def test_shuffle_round_plays_every_track_exactly_once(
             if entry == "toggle":
                 ctrl.toggleShuffle()
         assert ctrl.index == 2
+        if entry == "previous":
+            ctrl.playPrevious()
+            assert ctrl.index != 2
         assert sorted(_play_until_round_ends(ctrl)) == list(range(6))
     finally:
         ctrl._metadata_loader.close()

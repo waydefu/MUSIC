@@ -6,6 +6,7 @@ import re
 import tomllib
 from importlib.metadata import version
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -29,10 +30,25 @@ def test_rendered_notice_contains_versions_and_full_texts() -> None:
     assert "PYTHON SOFTWARE FOUNDATION LICENSE" in text.upper()
     assert "Permission is hereby granted" in text  # MIT 全文，不是只有名稱
     assert "GNU GENERAL PUBLIC LICENSE" in text
+    assert "OpenSSL 3" in text and "Apache License" in text
+    assert "libffi - Copyright" in text
+    # GPL 要求指得到對應原始碼：Qt 本體與 Python 綁定在不同的地方。
+    qt = version("pyside6")
+    assert f"/official_releases/qt/{qt.rsplit('.', 1)[0]}/{qt}/" in text
+    assert f"/PySide6-{qt}-src/" in text
 
 
 def test_missing_license_text_stops_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(notices.BUNDLED, "pyside6", "https://example.invalid")
-    monkeypatch.delitem(notices.COVERED_BY_PROJECT_LICENSE, "pyside6")
-    with pytest.raises(FileNotFoundError):
+    # 不能拿真的套件當「沒附授權」的例子：同一版 PySide6 的 Windows wheel 有附檔、
+    # Linux 的沒有，測試結果會跟著平台變。
+    class Bare:
+        files = ()
+        metadata: ClassVar = {"Name": "mutagen"}
+        version = "0"
+
+    real = notices.distribution
+    monkeypatch.setattr(
+        notices, "distribution", lambda name: Bare() if name == "mutagen" else real(name)
+    )
+    with pytest.raises(FileNotFoundError, match="mutagen"):
         notices.render()

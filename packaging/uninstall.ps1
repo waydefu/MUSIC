@@ -76,6 +76,15 @@ foreach ($key in @(
 )) {
     if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue }
 }
+# 改名前的項目如果已由這份安裝接手，也要收掉；指向別的執行檔就不是我們的。
+foreach ($key in 'HKCU:\Software\Classes\AURORA.AudioFile',
+                 'HKCU:\Software\Classes\Applications\AURORA.exe') {
+    $command = (Get-ItemProperty -Path "$key\shell\open\command" `
+        -ErrorAction SilentlyContinue).'(default)'
+    if ("$command".IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 Remove-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name 'Novahusk' `
     -ErrorAction SilentlyContinue
 

@@ -305,12 +305,18 @@ Write-Step "已登錄解除安裝資訊"
 if ($hadLegacy) {
     Write-Step "移除改名前的 $LegacyDisplayName…"
     if ($NoAssociate) {
-        # 一般情況下，舊的檔案關聯已由新版接手。這裡沒有註冊新版，所以要請
-        # 舊版自己取消，否則會留下指向不存在執行檔的項目。
+        # 沒有要註冊新版，所以請舊版自己取消，否則會留下指向不存在執行檔的項目。
         try {
             Start-Process -FilePath $LegacyExe -ArgumentList '--unregister-file-types' -Wait
         } catch {
             Write-Host "  舊版的檔案關聯無法取消：$($_.Exception.Message)" -ForegroundColor Yellow
+        }
+        # 使用者手動挑過執行檔時檔案總管自己建的項目，舊版的取消功能不會處理它。
+        $picked = 'HKCU:\Software\Classes\Applications\AURORA.exe'
+        $command = (Get-ItemProperty -Path "$picked\shell\open\command" `
+            -ErrorAction SilentlyContinue).'(default)'
+        if ("$command".IndexOf($LegacyExe, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Remove-Item -Path $picked -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
     foreach ($folder in 'Programs', 'Desktop') {
@@ -318,15 +324,27 @@ if ($hadLegacy) {
         Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath $LegacyDir -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $LegacyDir) {
-        # 解除安裝項目留著，使用者還可以從 Windows 設定再試一次。
-        Write-Host "  舊版檔案未完全移除：$LegacyDir（可稍後手動刪除）" -ForegroundColor Yellow
-    } else {
+    # 舊的解除安裝程式沒了，Windows 設定裡的那一項就只剩點了沒反應的空殼，
+    # 所以即使還有個別檔案被佔用而刪不掉，也要一併移除。
+    if (-not (Test-Path -LiteralPath (Join-Path $LegacyDir 'uninstall.ps1'))) {
         $legacyEntry = Get-ItemProperty -Path $LegacyUninstallKey -ErrorAction SilentlyContinue
         if ($legacyEntry -and $legacyEntry.InstallLocation -eq $LegacyDir) {
             Remove-Item -Path $LegacyUninstallKey -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+    if (Test-Path -LiteralPath $LegacyDir) {
+        Write-Host "  舊版檔案未完全移除：$LegacyDir（可稍後手動刪除）" -ForegroundColor Yellow
+    } else {
         Write-Step "已移除舊版；設定與播放清單會在第一次啟動時接過來"
+    }
+    if (-not $NoAssociate) {
+        # 舊執行檔不在了，新版這時才會接手舊的關聯（見 fileassoc.py）：原本把
+        # 舊版設成預設播放器的人，雙擊音樂檔照樣會開。
+        try {
+            Start-Process -FilePath $ExePath -ArgumentList '--register-file-types' -Wait
+        } catch {
+            Write-Host "  舊的預設播放器選擇未能接手，請重新選一次。" -ForegroundColor Yellow
+        }
     }
 }
 

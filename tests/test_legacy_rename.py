@@ -202,6 +202,10 @@ def _old_registration(module: ModuleType) -> None:
     module._set(r"Software\RegisteredApplications", "AURORA", r"Software\AURORA\Capabilities")
 
 
+def _set_user_choice(module: ModuleType, prog_id: str) -> None:
+    module._set(rf"{module._FILE_EXTS}\.flac\UserChoice", "ProgId", prog_id)
+
+
 def test_register_then_unregister_leaves_nothing(registry) -> None:
     fake, module = registry
     assert module.register_file_types()
@@ -218,6 +222,7 @@ def test_old_default_player_choice_keeps_working(registry) -> None:
     fake, module = registry
     _old_registration(module)
     module._set(rf"{OLD_APPLICATION}\shell\open\command", None, f'"{OLD_EXE}" "%1"')
+    _set_user_choice(module, "AURORA.AudioFile")
     assert module.register_file_types()
     assert _command(fake, OLD_PROG) == f'"{NEW_EXE}" "%1"'
     assert _command(fake, OLD_APPLICATION) == f'"{NEW_EXE}" "%1"'
@@ -229,6 +234,31 @@ def test_old_default_player_choice_keeps_working(registry) -> None:
 
     assert module.unregister_file_types()
     assert not [key for key in fake.keys if "aurora." in key]
+    # 使用者的選擇還在，所以重新註冊時要把它指名的項目建回來。
+    assert module.register_file_types()
+    assert _command(fake, OLD_PROG) == f'"{NEW_EXE}" "%1"'
+
+
+def test_old_version_still_on_disk_keeps_its_associations(
+    registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只是試用新版，或舊版是免安裝的另一份：註冊再取消，舊版要完好如初。"""
+    fake, module = registry
+    _old_registration(module)
+    before = {key: dict(values) for key, values in fake.keys.items() if "aurora" in key}
+    monkeypatch.setattr(module.os.path, "exists", lambda path: path == OLD_EXE.lower())
+    assert module.register_file_types()
+    assert module.unregister_file_types()
+    assert {key: values for key, values in fake.keys.items() if "aurora" in key} == before
+    assert "aurora.audiofile" in fake.keys[r"software\classes\.mp3\openwithprogids"]
+
+
+def test_hand_picked_old_executable_is_adopted_without_the_old_prog_id(registry) -> None:
+    fake, module = registry
+    module._set(rf"{OLD_APPLICATION}\shell\open\command", None, f'"{OLD_EXE}" "%1"')
+    assert module.register_file_types()
+    assert _command(fake, OLD_APPLICATION) == f'"{NEW_EXE}" "%1"'
+    assert OLD_PROG.lower() not in fake.keys
 
 
 def test_unrelated_program_called_aurora_is_untouched(registry) -> None:
