@@ -24,6 +24,7 @@ import miniaudio
 import numpy as np
 import numpy.typing as npt
 
+from aurora import APP_NAME
 from aurora.audio.analyzer import Analyzer
 from aurora.core.constants import (
     CALLBACK_FRAMES_HEADROOM,
@@ -267,7 +268,7 @@ class AudioEngine:
                 nchannels=self._channels,
                 sample_rate=self._sample_rate,
                 buffersize_msec=_BUFFER_MSEC,
-                app_name="Aurora",
+                app_name=APP_NAME,
             )
         except (miniaudio.MiniaudioError, OSError):
             self._device = None

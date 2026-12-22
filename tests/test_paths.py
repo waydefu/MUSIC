@@ -24,7 +24,7 @@ def test_app_data_dir_uses_macos_application_support(
 
     directory = paths.app_data_dir()
 
-    assert directory == tmp_path / "Library" / "Application Support" / "Aurora"
+    assert directory == tmp_path / "Library" / "Application Support" / "Novahusk"
     assert directory.is_dir()
 
 
@@ -37,7 +37,7 @@ def test_app_data_dir_preserves_windows_appdata_location(
 
     directory = paths.app_data_dir()
 
-    assert directory == appdata / "Aurora"
+    assert directory == appdata / "Novahusk"
     assert directory.is_dir()
 
 
@@ -48,13 +48,13 @@ def test_app_data_dir_keeps_windows_fallback_without_appdata(
     monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.delenv("APPDATA", raising=False)
 
-    assert paths.app_data_dir() == tmp_path / "AppData" / "Roaming" / "Aurora"
+    assert paths.app_data_dir() == tmp_path / "AppData" / "Roaming" / "Novahusk"
 
 
 def test_frozen_resource_paths_use_meipass(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    meipass = tmp_path / "AURORA.app" / "Contents" / "Frameworks"
+    meipass = tmp_path / "Novahusk.app" / "Contents" / "Frameworks"
     monkeypatch.setattr(paths.sys, "frozen", True, raising=False)
     monkeypatch.setattr(paths.sys, "_MEIPASS", str(meipass), raising=False)
 

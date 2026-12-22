@@ -1,11 +1,13 @@
-# AURORA — Agent 作業指南
+# Novahusk — Agent 作業指南
 
 給 Claude / Codex / Gemini 等程式協作 agent 的共用倉庫脈絡。
 本檔只放**跨 agent 通用且長期穩定**的事實：驗證契約、不變量、任務路由、安全邊界。
 
 ## 這個倉庫是什麼
 
-以 Windows 為主要發行平台、另有 macOS 平台實作的桌面音樂播放器（AURORA 極光播放器）。
+以 Windows 為主要發行平台、另有 macOS 平台實作的桌面音樂播放器（Novahusk 星骸，
+0.3.0 之前叫 AURORA 極光播放器）。**改的只有對外名稱**：Python 套件 `aurora`、QML 模組
+`import Aurora`、`aurora*.spec` 是內部名稱，刻意沿用；歷史文件裡的 AURORA 也不回頭改寫。
 Python 3.11 + PySide6／Qt Quick（QML）介面，miniaudio 播放層，mutagen 讀標籤，
 numpy 做 FFT／音質分析。uv 管相依，PyInstaller `onedir` 打包，PowerShell 腳本安裝。
 授權 GPL-3.0（由 mutagen 與 PySide6 的相依授權決定，不是偏好）。
@@ -44,6 +46,9 @@ numpy 做 FFT／音質分析。uv 管相依，PyInstaller `onedir` 打包，Powe
 | Python 版本、相依、lint／型別／測試設定 | `pyproject.toml` |
 | 音訊、頻譜、分析的所有數值常數 | `src/aurora/core/constants.py`（其他模組不得自行寫死） |
 | 資源與使用者資料路徑（含打包前後差異） | `src/aurora/core/paths.py` |
+| 對外名稱（程式名、顯示名） | `src/aurora/__init__.py`；`Strings.qml`、`packaging/`、spec 與建置腳本各有一份副本，由 `tests/test_version.py` 釘住 |
+| 改名前設定的接手規則 | `src/aurora/core/legacy.py`；檔案關聯在 `fileassoc.py`，舊安裝在 `packaging/install.ps1` |
+| 第三方授權清單 | `tools/third_party_notices.py`（打包時現做，不進版控） |
 | 使用者可見的 UI 文案 | `src/aurora/qml/Aurora/Strings.qml` |
 | QML 元件註冊 | `src/aurora/qml/Aurora/qmldir` |
 | EXE 打包內容與排除清單 | `aurora.spec` + `tools/build_exe.py` 的 `REQUIRED` / `FORBIDDEN` |

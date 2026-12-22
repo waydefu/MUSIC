@@ -23,6 +23,7 @@ from typing import get_args
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+from aurora import APP_NAME
 from aurora.audio.engine import AudioEngine
 from aurora.bridge.audiofx import AudioFxController
 from aurora.bridge.lyrics import LyricsController
@@ -202,14 +203,14 @@ class PlayerController(QObject):
 
     @Property(str, notify=trackChanged)
     def sourceSummary(self) -> str:
-        """給主畫面小徽章用的一行摘要，例如「FLAC · 44.1kHz · 無損」。"""
+        """給主畫面小徽章用的一行摘要，例如「FLAC · 44.1kHz · 無損容器」。"""
         track = self._track
         if track is None:
             return ""
         parts = [track.codec.upper()]
         if track.fmt:
             parts.append(f"{track.fmt.sample_rate / 1000:g}kHz")
-        parts.append("無損" if track.lossless else f"{track.bitrate_kbps or '?'}kbps")
+        parts.append("無損容器" if track.lossless else f"{track.bitrate_kbps or '?'}kbps")
         return " · ".join(parts)
 
     # ------------------------------------------------------------ 播放狀態
@@ -581,12 +582,12 @@ class PlayerController(QObject):
 
     @Slot()
     def registerFileTypes(self) -> None:
-        """把 AURORA 加進音訊檔的「開啟方式」。不搶其他播放器的既有關聯。"""
+        """把播放器加進音訊檔的「開啟方式」。不搶其他播放器的既有關聯。"""
         if not adapter().supports_file_associations:
             self.toast.emit("此平台不支援檔案關聯設定。")
             return
         if adapter().register_file_types():
-            self.toast.emit("已可用 AURORA 開啟 MP3、FLAC、WAV、OGG")
+            self.toast.emit(f"已可用 {APP_NAME} 開啟 MP3、FLAC、WAV、OGG")
         else:
             self.toast.emit("註冊失敗，請確認沒有防護軟體阻擋")
         self.fileTypesChanged.emit()
@@ -660,6 +661,8 @@ class PlayerController(QObject):
             return False
         self._index = row
         self._position = 0.0
+        # 直接點歌與還原上次進度都會落在清單中段，要從這首重開一輪。
+        self._reshuffle()
         self._theme.apply_cover(track.cover_path, track.path)
         self._lyrics.load_for(track.path)
         self._quality.set_track(track)
@@ -773,10 +776,21 @@ class PlayerController(QObject):
             nxt %= len(order)
 
         self.playIndex(order[nxt])
+        if self._config.shuffle:
+            # 載入新曲會重開一輪（見 _load）；自動接歌與上／下一首是在走
+            # 同一輪，得把原本的順序接回去，否則會重播剛剛播過的歌。
+            self._shuffle_order = order
 
     def _reshuffle(self) -> None:
-        order = list(range(self._playlist.rowCount()))
+        """重開一輪隨機順序，目前這首固定排第一。
+
+        播放是從目前這首在順序裡的位置往後走；不排到最前面的話，洗牌時
+        落在它前面的歌整輪都不會播到。
+        """
+        order = [row for row in range(self._playlist.rowCount()) if row != self._index]
         random.shuffle(order)
+        if self._index >= 0:
+            order.insert(0, self._index)
         self._shuffle_order = order
 
     def _refresh_library(self) -> None:

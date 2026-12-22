@@ -1,16 +1,17 @@
 ﻿<#
 .SYNOPSIS
-    解除安裝 AURORA 極光播放器。
+    解除安裝 Novahusk 星骸。
 
 .DESCRIPTION
     把 install.ps1 做過的事逐一還原：程式檔案、捷徑、檔案關聯、
     解除安裝登錄項目。
 
-    使用者的設定與音樂庫快取存在 %APPDATA%\Aurora，預設會保留 ——
+    使用者的設定與音樂庫快取存在 %APPDATA%\Novahusk，預設會保留 ——
     重新安裝時播放清單與偏好都還在。要一併清掉請加 -Purge。
 
 .PARAMETER Purge
-    連同 %APPDATA%\Aurora 的設定與快取一起刪除。
+    連同 %APPDATA%\Novahusk 的設定與快取一起刪除。改名前留在 %APPDATA%\Aurora 的
+    那一份也會刪 —— 否則重新安裝時，舊的播放清單會再被接回來。
 #>
 
 [CmdletBinding()]
@@ -18,11 +19,11 @@ param([switch]$Purge)
 
 $ErrorActionPreference = 'Stop'
 
-$AppName      = 'AURORA'
-$DisplayName  = 'AURORA 極光播放器'
+$AppName      = 'Novahusk'
+$DisplayName  = 'Novahusk 星骸'
 $InstallDir   = Join-Path $env:LOCALAPPDATA "Programs\$AppName"
 $UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$AppName"
-$UserData     = Join-Path $env:APPDATA 'Aurora'
+$UserData     = Join-Path $env:APPDATA 'Novahusk'
 
 function Write-Step([string]$Message) { Write-Host "  $Message" -ForegroundColor Cyan }
 
@@ -30,19 +31,19 @@ Write-Host ""
 Write-Host "解除安裝 $DisplayName" -ForegroundColor White
 Write-Host ("=" * 46)
 
-# 只處理這份安裝來源的行程，不影響另一處便攜版 AURORA。
-$exe = Join-Path $InstallDir 'AURORA.exe'
-$running = @(Get-Process -Name 'AURORA' -ErrorAction SilentlyContinue | Where-Object {
+# 只處理這份安裝來源的行程，不影響另一處便攜版 Novahusk。
+$exe = Join-Path $InstallDir 'Novahusk.exe'
+$running = @(Get-Process -Name 'Novahusk' -ErrorAction SilentlyContinue | Where-Object {
     try { [string]::Equals($_.Path, $exe, [StringComparison]::OrdinalIgnoreCase) }
     catch { $false }
 })
 if ($running) {
-    Write-Step "等待執行中的 AURORA 結束…"
+    Write-Step "等待執行中的 Novahusk 結束…"
     foreach ($process in $running) {
         [void]$process.CloseMainWindow()
         [void]$process.WaitForExit(4000)
         if (-not $process.HasExited) {
-            Write-Host '程式仍在執行。請先自行關閉 AURORA，再解除安裝。' -ForegroundColor Red
+            Write-Host '程式仍在執行。請先自行關閉 Novahusk，再解除安裝。' -ForegroundColor Red
             exit 1
         }
     }
@@ -65,17 +66,17 @@ if (Test-Path -LiteralPath $exe) {
 foreach ($ext in '.mp3', '.flac', '.wav', '.ogg', '.oga') {
     $key = "HKCU:\Software\Classes\$ext\OpenWithProgids"
     if (Test-Path $key) {
-        Remove-ItemProperty -Path $key -Name 'AURORA.AudioFile' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $key -Name 'Novahusk.AudioFile' -ErrorAction SilentlyContinue
     }
 }
 foreach ($key in @(
-    'HKCU:\Software\Classes\AURORA.AudioFile',
-    'HKCU:\Software\Classes\Applications\AURORA.exe',
-    'HKCU:\Software\AURORA'
+    'HKCU:\Software\Classes\Novahusk.AudioFile',
+    'HKCU:\Software\Classes\Applications\Novahusk.exe',
+    'HKCU:\Software\Novahusk'
 )) {
     if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue }
 }
-Remove-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name 'AURORA' `
+Remove-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name 'Novahusk' `
     -ErrorAction SilentlyContinue
 
 # --- 捷徑 -----------------------------------------------------------------
@@ -121,6 +122,26 @@ if ($Purge) {
     if (Test-Path -LiteralPath $UserData) {
         Remove-Item -LiteralPath $UserData -Recurse -Force
         Write-Step "已刪除設定與音樂庫快取"
+    }
+    # Aurora 可能是別的程式的資料夾：先認出是我們的設定檔，而且只刪自己建的東西。
+    $legacyData = Join-Path $env:APPDATA 'Aurora'
+    $legacyConfig = Join-Path $legacyData 'config.json'
+    if (Test-Path -LiteralPath $legacyConfig) {
+        try {
+            $old = Get-Content -LiteralPath $legacyConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+            $names = @($old.PSObject.Properties.Name)
+        } catch { $names = @() }
+        if ($names -contains 'playlist' -and $names -contains 'library_folders' -and
+            $names -contains 'quality_preset') {
+            foreach ($item in 'config.json', 'library.json', 'hrtf.npz', 'hrtf', 'covers') {
+                $path = Join-Path $legacyData $item
+                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+            }
+            if (-not (Get-ChildItem -LiteralPath $legacyData -Force)) {
+                Remove-Item -LiteralPath $legacyData -Force
+            }
+            Write-Step "已刪除改名前的設定與快取"
+        }
     }
 } elseif (Test-Path -LiteralPath $UserData) {
     Write-Step "設定與播放清單保留在 $UserData（要清除請加 -Purge）"

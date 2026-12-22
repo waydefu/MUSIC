@@ -158,7 +158,7 @@ exe = EXE(  # noqa: F821
     a.scripts,
     [],
     exclude_binaries=True,
-    name="AURORA",
+    name="Novahusk",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -173,7 +173,7 @@ exe = EXE(  # noqa: F821
 )
 
 # COLLECT 是 onedir 的來源目錄；BUNDLE 會把它完整複製進自含式 .app。
-# 名稱刻意避開 dist/AURORA，讓 macOS 建置不覆蓋 Windows onedir 產物。
+# 名稱刻意避開 dist/Novahusk，讓 macOS 建置不覆蓋 Windows onedir 產物。
 coll = COLLECT(  # noqa: F821
     exe,
     a.binaries,
@@ -181,14 +181,14 @@ coll = COLLECT(  # noqa: F821
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="AURORA-macos",
+    name="Novahusk-macos",
 )
 
 app = BUNDLE(  # noqa: F821
     coll,
-    name="AURORA.app",
+    name="Novahusk.app",
     icon=str(ROOT / "data" / "aurora-icon.icns"),
-    bundle_identifier="io.github.waydefu.aurora",
+    bundle_identifier="io.github.waydefu.novahusk",
     version=VERSION,
     info_plist={
         "CFBundleVersion": VERSION,

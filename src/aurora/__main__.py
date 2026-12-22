@@ -1,4 +1,4 @@
-"""AURORA 的 Qt 應用程式進入點。"""
+"""Novahusk 的 Qt 應用程式進入點。"""
 
 from __future__ import annotations
 
@@ -14,10 +14,12 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from aurora import APP_DISPLAY_NAME, APP_NAME
 from aurora.bridge.motion import MotionController
 from aurora.bridge.player import PlayerController
 from aurora.core.config import Config, load_config
 from aurora.core.constants import AUDIO_EXTENSIONS
+from aurora.core.legacy import load_startup_config
 from aurora.core.paths import data_file, qml_root
 from aurora.library.scanner import iter_audio_files
 from aurora.platform import adapter
@@ -160,7 +162,7 @@ def _openable_paths(candidates: Sequence[str]) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="AURORA 極光播放器")
+    parser = argparse.ArgumentParser(description=APP_DISPLAY_NAME)
     parser.add_argument(
         "--validate-qml",
         action="store_true",
@@ -169,7 +171,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--register-file-types",
         action="store_true",
-        help="把 AURORA 註冊為音訊檔的開啟方式，然後結束。",
+        help=f"把 {APP_NAME} 註冊為音訊檔的開啟方式，然後結束。",
     )
     parser.add_argument(
         "--unregister-file-types",
@@ -197,7 +199,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     app = QGuiApplication(sys.argv[:1])
     app.setWindowIcon(QIcon(str(data_file("aurora-icon.png"))))
-    config = load_config()
+    # 驗證模式不接手舊設定：那會在建置機器上寫進使用者的資料夾。
+    config = load_config() if options.validate_qml else load_startup_config()
     engine = QQmlApplicationEngine()
     # Context properties must have explicit C++ ownership.  Leaving these
     # QObjects parentless lets QML/PySide ownership heuristics differ between

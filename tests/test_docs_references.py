@@ -174,7 +174,7 @@ def test_extractors_flag_a_broken_code_path() -> None:
 
 def test_extractors_skip_non_repository_paths() -> None:
     text = (
-        r"設定在 `%APPDATA%\Aurora\config.json`，產物在 `dist/AURORA/AURORA.exe`，"
+        r"設定在 `%APPDATA%\Novahusk\config.json`，產物在 `dist/Novahusk/Novahusk.exe`，"
         "素材在 `tests/_generated/test.flac`，樣板是 `.claude/skills/<name>/SKILL.md`，"
         "著色器是 `shaders/*.frag`。"
     )

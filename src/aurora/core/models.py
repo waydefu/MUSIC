@@ -226,7 +226,9 @@ class ChainStage:
 
     label: str
     detail: str
-    confidence: Confidence = Confidence.MEASURED
+    #: 刻意沒有預設值。以前預設是「實測」，忘了填就等於替沒量過的東西背書 ——
+    #: 「無損 ✓實測」就是這樣跑出來的，而那其實只看了副檔名。
+    confidence: Confidence
     warn: bool = False
 
 

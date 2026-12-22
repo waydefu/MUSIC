@@ -38,7 +38,7 @@ class PlatformAdapter(Protocol):
 
     @property
     def supports_file_associations(self) -> bool:
-        """Whether this platform implements AURORA file-type registration."""
+        """Whether this platform implements file-type registration."""
         ...
 
     # ------------------------------------------------------------ 系統偏好

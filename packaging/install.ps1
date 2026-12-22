@@ -1,14 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    安裝 AURORA 極光播放器（單一使用者，不需要系統管理員權限）。
+    安裝 Novahusk 星骸（單一使用者，不需要系統管理員權限）。
 
 .DESCRIPTION
-    做四件事：
+    做五件事：
 
-      1. 把整個程式資料夾複製到 %LOCALAPPDATA%\Programs\AURORA
+      1. 把整個程式資料夾複製到 %LOCALAPPDATA%\Programs\Novahusk
       2. 建立開始功能表與桌面捷徑
-      3. 註冊音訊檔的「開啟方式」，讓 AURORA 出現在右鍵選單裡
+      3. 註冊音訊檔的「開啟方式」，讓 Novahusk 出現在右鍵選單裡
       4. 寫入解除安裝資訊，讓它出現在「設定 → 應用程式」清單中
+      5. 前四件都成功之後，才移除改名前的 AURORA 極光播放器（有裝的話）。
+         舊的設定與播放清單留在原處，新版第一次啟動時會自己複製過來
 
     全程只寫入 HKCU 與使用者自己的資料夾，不碰系統目錄，
     所以不需要提權，解除安裝也能還原得乾淨。
@@ -40,14 +42,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$AppName      = 'AURORA'
-$DisplayName  = 'AURORA 極光播放器'
+$AppName      = 'Novahusk'
+$DisplayName  = 'Novahusk 星骸'
 $Publisher    = 'waydefu'
-$SourceDir    = Join-Path $PSScriptRoot 'AURORA'
+$SourceDir    = Join-Path $PSScriptRoot 'Novahusk'
 $InstallRoot  = Join-Path $env:LOCALAPPDATA 'Programs'
 $InstallDir   = Join-Path $InstallRoot $AppName
-$ExePath      = Join-Path $InstallDir 'AURORA.exe'
-$UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$AppName"
+$ExePath      = Join-Path $InstallDir 'Novahusk.exe'
+$UninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$UninstallKey = "$UninstallRoot\$AppName"
+
+# 改名前的安裝。Aurora 這個名字很多程式在用，所以不能只看資料夾名稱，
+# 要連只有我們才有的內部檔案都在，才認定是自己的舊版。
+$LegacyDisplayName  = 'AURORA 極光播放器'
+$LegacyDir          = Join-Path $InstallRoot 'AURORA'
+$LegacyExe          = Join-Path $LegacyDir 'AURORA.exe'
+$LegacyUninstallKey = "$UninstallRoot\AURORA"
+$hadLegacy = (Test-Path -LiteralPath $LegacyExe) -and
+    (Test-Path -LiteralPath (Join-Path $LegacyDir '_internal\aurora\qml\Main.qml'))
 
 function Write-Step([string]$Message) {
     Write-Host "  $Message" -ForegroundColor Cyan
@@ -64,8 +76,8 @@ if (-not (Test-Path -LiteralPath $SourceDir)) {
     Write-Host "請先把下載的 ZIP 完整解壓縮，再從解壓後的資料夾執行這個腳本。" -ForegroundColor Red
     exit 1
 }
-if (-not (Test-Path -LiteralPath (Join-Path $SourceDir 'AURORA.exe'))) {
-    Write-Host "找不到 AURORA.exe，壓縮檔可能不完整。" -ForegroundColor Red
+if (-not (Test-Path -LiteralPath (Join-Path $SourceDir 'Novahusk.exe'))) {
+    Write-Host "找不到 Novahusk.exe，壓縮檔可能不完整。" -ForegroundColor Red
     exit 1
 }
 
@@ -73,8 +85,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $SourceDir 'AURORA.exe'))) {
 # 這讓複製中斷／磁碟不足都能保留原本的安裝。
 New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
 $nonce = [guid]::NewGuid().ToString('N')
-$stageDir = Join-Path $InstallRoot "AURORA-stage-$nonce"
-$backupDir = Join-Path $InstallRoot "AURORA-backup-$nonce"
+$stageDir = Join-Path $InstallRoot "Novahusk-stage-$nonce"
+$backupDir = Join-Path $InstallRoot "Novahusk-backup-$nonce"
 $hadOld = Test-Path -LiteralPath $InstallDir
 $shortcutBackups = @{}
 $newShortcuts = New-Object 'System.Collections.Generic.List[string]'
@@ -87,21 +99,24 @@ $associationAttempted = $false
 try {
     Write-Step "預先複製新版程式檔案…"
     Copy-Item -LiteralPath $SourceDir -Destination $stageDir -Recurse -Force
-    if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'AURORA.exe')) -or
+    if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'Novahusk.exe')) -or
         -not (Test-Path -LiteralPath (Join-Path $stageDir '_internal'))) {
         throw '新版程式檔案缺少必要內容，原有安裝未動。'
     }
 
-    # 只處理此安裝目錄的行程，不能對所有同名 AURORA 行程強制結束。
-    $running = @(Get-Process -Name 'AURORA' -ErrorAction SilentlyContinue | Where-Object {
-        try { [string]::Equals($_.Path, $ExePath, [StringComparison]::OrdinalIgnoreCase) }
+    # 只處理此安裝目錄（與改名前安裝目錄）的行程，不能對所有同名行程強制結束。
+    # 舊版也要先關：它結束時才會把最後的播放清單存檔，新版要接的就是那一份。
+    $targets = @($ExePath)
+    if ($hadLegacy) { $targets += $LegacyExe }
+    $running = @(Get-Process -Name 'Novahusk', 'AURORA' -ErrorAction SilentlyContinue | Where-Object {
+        try { $targets -contains $_.Path }
         catch { $false }
     })
     foreach ($process in $running) {
         [void]$process.CloseMainWindow()
         [void]$process.WaitForExit(4000)
         if (-not $process.HasExited) {
-            throw 'AURORA 還在執行。請先關閉程式並保存資料，再重新安裝。'
+            throw "$($process.ProcessName) 還在執行。請先關閉程式並保存資料，再重新安裝。"
         }
     }
 
@@ -117,10 +132,10 @@ Write-Step "已安裝 $sizeMb MB"
 
 $shell = New-Object -ComObject WScript.Shell
 
-function New-AuroraShortcut {
+function New-AppShortcut {
     <#
         WScript.Shell 的 COM 介面會把路徑經 ANSI 代碼頁轉換，含中文的
-        檔名會變成「AURORA ?????.lnk」並以 FileNotFoundException 失敗。
+        檔名會變成「Novahusk ?????.lnk」並以 FileNotFoundException 失敗。
         （實測：ASCII 檔名可以，中文檔名 100% 失敗。）
 
         所以先用純 ASCII 的暫存檔名建立捷徑，再用 .NET 的檔案 API 改名 ——
@@ -132,7 +147,7 @@ function New-AuroraShortcut {
         New-Item -ItemType Directory -Path $Directory -Force | Out-Null
     }
 
-    $temp = Join-Path $Directory ('aurora-shortcut-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    $temp = Join-Path $Directory ('novahusk-shortcut-' + [guid]::NewGuid().ToString('N') + '.lnk')
     $link = $shell.CreateShortcut($temp)
     $link.TargetPath       = $ExePath
     $link.WorkingDirectory = $InstallDir
@@ -143,7 +158,7 @@ function New-AuroraShortcut {
     $final = Join-Path $Directory $FileName
     try {
         if (Test-Path -LiteralPath $final) {
-            $backupName = 'AURORA-link-{0}-{1}.lnk' -f $nonce, $shortcutBackups.Count
+            $backupName = 'Novahusk-link-{0}-{1}.lnk' -f $nonce, $shortcutBackups.Count
             $shortcutBackup = Join-Path $InstallRoot $backupName
             Copy-Item -LiteralPath $final -Destination $shortcutBackup -Force
             $shortcutBackups[$final] = $shortcutBackup
@@ -161,7 +176,7 @@ function New-AuroraShortcut {
 
 # 用 API 取資料夾位置而不是硬寫路徑：企業環境會把它們重新導向
 $startMenu = [Environment]::GetFolderPath('Programs')
-if (New-AuroraShortcut $startMenu "$DisplayName.lnk" '封面沉浸式桌面音樂播放器') {
+if (New-AppShortcut $startMenu "$DisplayName.lnk" '封面沉浸式桌面音樂播放器') {
     Write-Step "已建立開始功能表捷徑"
 } else {
     Write-Host "  開始功能表捷徑建立失敗（不影響使用）" -ForegroundColor Yellow
@@ -170,7 +185,7 @@ if (New-AuroraShortcut $startMenu "$DisplayName.lnk" '封面沉浸式桌面音�
 if (-not $NoShortcut) {
     # OneDrive 會接管桌面，一定要用系統回報的實際位置
     $desktop = [Environment]::GetFolderPath('Desktop')
-    if (New-AuroraShortcut $desktop "$DisplayName.lnk") {
+    if (New-AppShortcut $desktop "$DisplayName.lnk") {
         Write-Step "已建立桌面捷徑"
     } else {
         Write-Host "  桌面捷徑建立失敗（不影響使用）" -ForegroundColor Yellow
@@ -179,7 +194,7 @@ if (-not $NoShortcut) {
 
 # --- 解除安裝資訊 ---------------------------------------------------------
 
-$version = '0.2.0'
+$version = '0.3.0'
 New-Item -Path $UninstallKey -Force | Out-Null
 Set-ItemProperty -Path $UninstallKey -Name 'DisplayName'     -Value $DisplayName
 Set-ItemProperty -Path $UninstallKey -Name 'DisplayVersion'  -Value $version
@@ -233,7 +248,7 @@ Write-Step "已登錄解除安裝資訊"
                 Write-Host '請確認檔案關聯已清除（解除註冊回傳非零）。' -ForegroundColor Yellow
             }
         } catch {
-            Write-Host '檔案關聯回滾失敗，請手動移除 AURORA 的「開啟方式」。' -ForegroundColor Yellow
+            Write-Host '檔案關聯回滾失敗，請手動移除 Novahusk 的「開啟方式」。' -ForegroundColor Yellow
         }
     }
     foreach ($link in $newShortcuts) {
@@ -283,13 +298,45 @@ Write-Step "已登錄解除安裝資訊"
     }
 }
 
+# --- 移除改名前的版本 -----------------------------------------------------
+# 走到這裡代表新版已經完整裝好。以下全部是盡力而為的收尾：任何一步失敗都只
+# 提醒，不能回頭把裝好的新版拆掉。使用者資料（%APPDATA%\Aurora）一律不動。
+
+if ($hadLegacy) {
+    Write-Step "移除改名前的 $LegacyDisplayName…"
+    if ($NoAssociate) {
+        # 一般情況下，舊的檔案關聯已由新版接手。這裡沒有註冊新版，所以要請
+        # 舊版自己取消，否則會留下指向不存在執行檔的項目。
+        try {
+            Start-Process -FilePath $LegacyExe -ArgumentList '--unregister-file-types' -Wait
+        } catch {
+            Write-Host "  舊版的檔案關聯無法取消：$($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    foreach ($folder in 'Programs', 'Desktop') {
+        $link = Join-Path ([Environment]::GetFolderPath($folder)) "$LegacyDisplayName.lnk"
+        Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $LegacyDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $LegacyDir) {
+        # 解除安裝項目留著，使用者還可以從 Windows 設定再試一次。
+        Write-Host "  舊版檔案未完全移除：$LegacyDir（可稍後手動刪除）" -ForegroundColor Yellow
+    } else {
+        $legacyEntry = Get-ItemProperty -Path $LegacyUninstallKey -ErrorAction SilentlyContinue
+        if ($legacyEntry -and $legacyEntry.InstallLocation -eq $LegacyDir) {
+            Remove-Item -Path $LegacyUninstallKey -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Write-Step "已移除舊版；設定與播放清單會在第一次啟動時接過來"
+    }
+}
+
 # --- 完成 -----------------------------------------------------------------
 
 Write-Host ""
 Write-Host "安裝完成。" -ForegroundColor Green
 Write-Host "  程式位置：$InstallDir"
 Write-Host ""
-Write-Host "要讓音樂檔預設用 AURORA 開啟：" -ForegroundColor Yellow
+Write-Host "要讓音樂檔預設用 Novahusk 開啟：" -ForegroundColor Yellow
 Write-Host "  在音樂檔上按右鍵 →「開啟方式」→「選擇其他應用程式」"
 Write-Host "  → 選 $DisplayName → 按「一律」"
 Write-Host ""
@@ -298,7 +345,7 @@ Write-Host "    這一步必須由你確認，任何程式都繞不過去。）"
 Write-Host ""
 
 if (-not $NoLaunch) {
-    $answer = Read-Host "現在啟動 AURORA 嗎？(Y/n)"
+    $answer = Read-Host "現在啟動 Novahusk 嗎？(Y/n)"
     if ($answer -eq '' -or $answer -match '^[Yy]') {
         Start-Process -FilePath $ExePath
     }

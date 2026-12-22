@@ -5,7 +5,7 @@ scripts, so a fresh machine only needs to extract it and double-click
 ``安裝.bat``.  Nothing else has to be present - no Python, no Qt, no VC++
 redistributable.
 
-Run with ``--skip-build`` to repackage an existing ``dist/AURORA`` folder.
+Run with ``--skip-build`` to repackage an existing ``dist/Novahusk`` folder.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ import tempfile
 import zipfile
 from codecs import BOM_UTF8
 from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from third_party_notices import render as render_third_party_notices
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -37,9 +39,12 @@ def _configure_output() -> None:
 _configure_output()
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / "dist" / "AURORA"
+BUNDLE = ROOT / "dist" / "Novahusk"
 PACKAGING = ROOT / "packaging"
 STAGE = ROOT / "dist" / "release-stage"
+
+#: Generated at staging time from the packages actually installed.
+THIRD_PARTY_FILE = "THIRD-PARTY-LICENSES.txt"
 
 #: Files copied next to the application folder inside the archive.
 INSTALLER_FILES = ("install.ps1", "uninstall.ps1", "安裝.bat", "README.txt")
@@ -103,17 +108,19 @@ def stage() -> Path:
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
 
-    shutil.copytree(BUNDLE, STAGE / "AURORA")
+    shutil.copytree(BUNDLE, STAGE / "Novahusk")
     for name in INSTALLER_FILES:
         source = PACKAGING / name
         if source.exists():
             shutil.copy2(source, STAGE / name)
     shutil.copy2(ROOT / "LICENSE", STAGE / "LICENSE.txt")
+    # 使用者會用記事本開：帶 BOM 才不會被當成系統代碼頁。
+    (STAGE / THIRD_PARTY_FILE).write_text(render_third_party_notices(), encoding="utf-8-sig")
     return STAGE
 
 
 def archive(stage_dir: Path) -> Path:
-    target = ROOT / "dist" / f"AURORA-{__version__}-windows-x64.zip"
+    target = ROOT / "dist" / f"Novahusk-{__version__}-windows-x64.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
     files = sorted(item for item in stage_dir.rglob("*") if item.is_file())
     print(f"壓縮 {len(files)} 個檔案…")
@@ -149,14 +156,15 @@ def verify(path: Path) -> int:
         "install.ps1",
         "uninstall.ps1",
         "LICENSE.txt",
-        "AURORA/AURORA.exe",
-        "AURORA/_internal/PySide6/Qt6Quick.dll",
-        "AURORA/_internal/PySide6/plugins/platforms/qwindows.dll",
-        "AURORA/_internal/aurora/qml/Main.qml",
-        "AURORA/_internal/aurora/qml/Aurora/shaders/poststack.frag.qsb",
-        "AURORA/_internal/data/bt_codecs.toml",
+        THIRD_PARTY_FILE,
+        "Novahusk/Novahusk.exe",
+        "Novahusk/_internal/PySide6/Qt6Quick.dll",
+        "Novahusk/_internal/PySide6/plugins/platforms/qwindows.dll",
+        "Novahusk/_internal/aurora/qml/Main.qml",
+        "Novahusk/_internal/aurora/qml/Aurora/shaders/poststack.frag.qsb",
+        "Novahusk/_internal/data/bt_codecs.toml",
     )
-    prefixes = ("AURORA/_internal/_cffi_backend", "AURORA/_internal/_miniaudio")
+    prefixes = ("Novahusk/_internal/_cffi_backend", "Novahusk/_internal/_miniaudio")
 
     try:
         with zipfile.ZipFile(path) as bundle:
@@ -199,9 +207,9 @@ def verify(path: Path) -> int:
             if bad_file is not None:
                 print(f"  [error] 壓縮檔 checksum 不符合：{bad_file}")
                 return 1
-            exe = "AURORA/AURORA.exe"
+            exe = "Novahusk/Novahusk.exe"
             if exe in names and bundle.read(exe)[:2] != b"MZ":
-                print("  [error] AURORA.exe 並非有效 PE 檔案開頭")
+                print("  [error] Novahusk.exe 並非有效 PE 檔案開頭")
                 return 1
     except (OSError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
         print(f"  [error] 發行壓縮檔無法完整讀取：{exc}")
@@ -259,7 +267,7 @@ def main() -> int:
             return 1
         size_mb = candidate.stat().st_size / 1024**2
         digest = checksum(candidate)
-        target = ROOT / "dist" / f"AURORA-{__version__}-windows-x64.zip"
+        target = ROOT / "dist" / f"Novahusk-{__version__}-windows-x64.zip"
         checksum_target = target.with_suffix(".zip.sha256")
         checksum_candidate = candidate.with_suffix(".sha256")
         checksum_candidate.write_text(f"{digest}  {target.name}\n", encoding="utf-8")

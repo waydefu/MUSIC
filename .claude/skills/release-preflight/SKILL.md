@@ -1,6 +1,6 @@
 ---
 name: release-preflight
-description: AURORA 發行前的完整封閉檢查——版本號、品質 gate、EXE 打包驗證、PowerShell BOM、發行壓縮檔與 SHA256。在準備打包發布新版本、產生 release zip，或使用者要求「發行前檢查」時使用。
+description: Novahusk 發行前的完整封閉檢查——版本號、品質 gate、EXE 打包驗證、PowerShell BOM、發行壓縮檔與 SHA256。在準備打包發布新版本、產生 release zip，或使用者要求「發行前檢查」時使用。
 ---
 
 # 發行前檢查
@@ -12,7 +12,7 @@ description: AURORA 發行前的完整封閉檢查——版本號、品質 gate�
 
 - Windows x64、Python 3.11、`uv`
 - `uv sync --dev`
-- 打包會清掉並重建 `dist/AURORA`
+- 打包會清掉並重建 `dist/Novahusk`
 
 ## 封閉集合
 
@@ -69,9 +69,10 @@ uv run python tools/make_release.py
 
 確認輸出：
 
-- `dist/AURORA-<版本>-windows-x64.zip`
-- `dist/AURORA-<版本>-windows-x64.zip.sha256`
-- 內容檢查通過（含 `安裝.bat`、`install.ps1`、`uninstall.ps1`、`LICENSE.txt`）
+- `dist/Novahusk-<版本>-windows-x64.zip`
+- `dist/Novahusk-<版本>-windows-x64.zip.sha256`
+- 內容檢查通過（含 `安裝.bat`、`install.ps1`、`uninstall.ps1`、`LICENSE.txt`、
+  `THIRD-PARTY-LICENSES.txt`）
 
 **不要手動改壓縮檔內容後沿用舊雜湊。**
 
@@ -90,6 +91,8 @@ uv run python tools/make_release.py
 - 在乾淨機器上解壓縮並執行 `安裝.bat`
 - 打包版冷啟動、實際播放出聲、檔案關聯右鍵選單
 - 解除安裝（含 `-Purge`）
+- 裝有舊版 AURORA 0.2.0 的機器直接升級：播放清單還在、舊版已移除、
+  原本設成預設播放器的話雙擊音樂檔仍會開啟
 - 建立 git tag 與上傳 GitHub Release
 
 Agent 不要在維護者的機器上跑 `install.ps1`——它會真的安裝並寫入解除安裝登錄項。

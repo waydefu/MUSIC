@@ -50,7 +50,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: AURORA 版本
+      label: Novahusk 版本
       description: >-
         Windows 安裝版請看「設定 → 應用程式 → 已安裝的應用程式」，或下載的壓縮檔檔名。
         從原始碼執行請貼 commit。

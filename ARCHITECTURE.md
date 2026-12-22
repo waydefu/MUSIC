@@ -1,4 +1,4 @@
-# AURORA 架構導航
+# Novahusk 架構導航
 
 這份文件回答三件事：功能應該去哪裡找、資料如何穿過各層，以及點擊歌曲後為什麼能立即開始播放。一般使用與建置方式仍以 [README.md](README.md) 為準。
 
@@ -117,9 +117,9 @@ sequenceDiagram
 
 | 資料 | 位置 | 寫入時機 |
 |---|---|---|
-| 設定、播放清單、目前位置 | `%APPDATA%\Aurora\config.json` | 關閉或設定變更 |
-| 曲目 metadata | `%APPDATA%\Aurora\library.json` | 背景批次完成後延遲寫入 |
-| 抽出的內嵌封面 | `%APPDATA%\Aurora\covers\` | 首次解析該封面 |
+| 設定、播放清單、目前位置 | `%APPDATA%\Novahusk\config.json` | 關閉或設定變更 |
+| 曲目 metadata | `%APPDATA%\Novahusk\library.json` | 背景批次完成後延遲寫入 |
+| 抽出的內嵌封面 | `%APPDATA%\Novahusk\covers\` | 首次解析該封面 |
 
 ## 執行緒與訊號邊界
 

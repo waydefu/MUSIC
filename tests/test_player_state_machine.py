@@ -197,3 +197,55 @@ def test_stale_background_result_does_not_override_updated_file(
     assert controller._playlist.track_at(0) == old
     # 新版本出現後不能把舊資料重新加入 cache。
     assert controller._cache.get(source) is None
+
+
+def _play_until_round_ends(player: PlayerController) -> list[int]:
+    """從目前這首開始，一路模擬「播完自動接下一首」直到停下，回傳播過的列。"""
+    played = [player.index]
+    for _ in range(player.count * 2):
+        before = player.index
+        player._advance(1)
+        if player.index == before:
+            break
+        played.append(player.index)
+    return played
+
+
+@pytest.mark.parametrize("entry", ["toggle", "click", "restore", "append"])
+def test_shuffle_round_plays_every_track_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entry: str,
+) -> None:
+    """隨機播放（不循環）的一輪必須不漏、不重複。
+
+    以前洗牌不管目前播到哪首，播放時卻從它在洗牌結果中的位置往後走，
+    排在它前面的歌整輪都不會播到。四個入口都會落到清單中段：打開隨機、
+    直接點歌、還原上次的進度、播放途中加歌。
+    """
+    _ = QCoreApplication.instance() or QCoreApplication([])
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(LibraryCache, "load", lambda self: False)
+    # 不靠亂數碰運氣：把最後一首排到最前面，舊寫法每次都會漏歌。
+    monkeypatch.setattr("aurora.bridge.player.random.shuffle", lambda order: order.reverse())
+    files = [str(_wav(tmp_path / f"{n}.wav", seconds=1)) for n in range(6)]
+    config = Config(shuffle=entry != "toggle")
+    if entry == "restore":
+        config.playlist, config.current_index = files, 2
+    ctrl = PlayerController(config)
+    monkeypatch.setattr(ctrl._engine, "play", lambda: True)
+    try:
+        if entry == "restore":
+            ctrl._restore()
+        elif entry == "append":
+            ctrl._add_paths(files[:4], autoplay_when_empty=False)
+            ctrl.playIndex(2)
+            ctrl._add_paths(files[4:], autoplay_when_empty=False)
+        else:
+            ctrl._add_paths(files, autoplay_when_empty=False)
+            ctrl.playIndex(2)
+            if entry == "toggle":
+                ctrl.toggleShuffle()
+        assert ctrl.index == 2
+        assert sorted(_play_until_round_ends(ctrl)) == list(range(6))
+    finally:
+        ctrl._metadata_loader.close()
+        ctrl._engine.close()

@@ -81,3 +81,33 @@ def test_installer_bat_stays_ascii_crlf_without_bom() -> None:
         raw.decode("ascii")  # 非 ASCII 會在這裡 UnicodeDecodeError
         # 只驗「有沒有裸 LF」，不數 CR —— 檔案結尾可以沒有換行。
         assert not raw.replace(b"\r\n", b"").count(b"\n"), f"{script.name} 有 LF 行尾"
+
+
+def test_public_name_copies_match_the_package() -> None:
+    """對外名稱跟版本號一樣有不得不存在的副本，走鐘的後果更重。
+
+    安裝腳本、執行檔與發行檔的名字只要有一處對不上，就會變成「裝好了卻
+    找不到執行檔」；設定資料夾對不上，解除安裝的 ``-Purge`` 會清錯地方。
+    """
+    name, display = aurora.APP_NAME, aurora.APP_DISPLAY_NAME
+
+    def read(relative: str) -> str:
+        return (ROOT / relative).read_text(encoding="utf-8-sig")
+
+    strings = read("src/aurora/qml/Aurora/Strings.qml")
+    parts = [re.search(rf'{key}: "([^"]+)"', strings) for key in ("appName", "appSubtitle")]
+    assert [part and part.group(1) for part in parts] == display.split(" ", 1)
+
+    for script in ("packaging/install.ps1", "packaging/uninstall.ps1"):
+        text = read(script)
+        assert re.search(rf"\$AppName\s*=\s*'{re.escape(name)}'", text), script
+        assert re.search(rf"\$DisplayName\s*=\s*'{re.escape(display)}'", text), script
+        assert f"'{name}.exe'" in text, script
+    assert f"Join-Path $env:APPDATA '{name}'" in read("packaging/uninstall.ps1")
+    assert f"'{name}.AudioFile'" in read("packaging/uninstall.ps1")
+
+    assert read("aurora.spec").count(f'name="{name}"') == 2  # EXE 與 COLLECT
+    assert f'name="{name}.app"' in read("aurora-macos.spec")
+    for tool in ("tools/build_exe.py", "tools/make_release.py"):
+        assert f'ROOT / "dist" / "{name}"' in read(tool), tool
+    assert f'ROOT / "dist" / "{name}.app"' in read("tools/build_app.py")

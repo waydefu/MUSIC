@@ -1,13 +1,17 @@
-# AURORA 極光播放器
+# Novahusk 星骸
 
 <p align="center">
-  <img src="data/aurora-icon.png" width="128" alt="AURORA 應用程式圖示">
+  <img src="data/aurora-icon.png" width="128" alt="Novahusk 應用程式圖示">
 </p>
 
-AURORA 是一款以封面、即時頻譜與沉浸式動效為核心的桌面音樂播放器。介面使用 PySide6／Qt Quick 製作，播放層採用 miniaudio，並提供來源音質、頻譜截止、疑似假無損、削波與音訊端點分析。
+Novahusk 是一款以封面、即時頻譜與沉浸式動效為核心的開源本機音樂播放器，並把「你現在聽到的聲音經過了什麼」攤開給你看：來源格式、有沒有重取樣、輸出到哪個裝置、藍牙走哪種編碼。每一項都標明是實測、推導、推定還是未知，不確定的就寫未知。
+
+不連網、不需要帳號。介面使用 PySide6／Qt Quick 製作，播放層採用 miniaudio。
+
+> 0.3.0 之前叫「AURORA 極光播放器」，因為與其他播放器撞名而改名。舊版的設定與播放清單會自動接過來。
 
 > Windows 提供 EXE 發行包；macOS Apple Silicon 可從原始碼執行，或自行建置
-> 個人使用版 `AURORA.app`。macOS 版本沒有 Apple Developer 簽章、notarization
+> 個人使用版 `Novahusk.app`。macOS 版本沒有 Apple Developer 簽章、notarization
 > 或正式安裝包。
 
 > 專案目前進度、最新音訊結論與下一步以 [docs/CURRENT_STATUS.md](docs/CURRENT_STATUS.md) 為唯一權威入口；`PROJECT_PLAN.md` 保留歷史設計與決策演進，不再作「現在做到哪」的來源。
@@ -28,13 +32,27 @@ AURORA 是一款以封面、即時頻譜與沉浸式動效為核心的桌面音�
 - 可調整介面字體大小，設定於下次啟動時保留
 - 同名 `.lrc` 歌詞載入與時間同步
 - 十段等化器，附自動餘裕與 −1 dBTP true-peak 前瞻限幅器
-- 空間音效：直達／環境分離的虛擬 5.1 上混、距離感與早期反射（耳機空間化開啟時，
-  反射會與直達聲一樣經過 HRTF，這是頭外化的來源）
-- 耳機空間化（HRTF）：內建球形頭模型，或匯入實測 HRTF 資料集
-- 可切換多組 HRTF 設定檔並盲聽挑選，附「空間精準度」滑桿在定位與音色之間取捨
-- 音質面板：來源格式、取樣率、位元深度、頻譜截止、削波與疑似轉檔提示
+- 空間音效（**實驗性**，預設關閉）：直達／環境分離的虛擬 5.1 上混、距離感與早期反射（耳機空間化開啟時，
+  反射會與直達聲一樣經過 HRTF）
+- 耳機空間化（HRTF，**實驗性**，預設關閉）：內建球形頭模型，或匯入實測 HRTF 資料集
+- 可從清單切換多組 HRTF 設定檔，附「空間精準度」滑桿在定位與音色之間取捨
+- 音質面板：來源格式、取樣率、位元深度、頻譜截止與削波
 - 音訊端點資訊：Windows Core Audio 與 macOS Core Audio
 - Windows 藍牙編碼能力推導（macOS 藍牙 codec 目前不做推定）
+
+### 目前不支援
+
+先講清楚，免得下載了才發現：
+
+- 無縫播放（gapless）：兩首歌之間會有短暫停頓
+- 鍵盤媒體鍵與系統媒體控制面板
+- ReplayGain 音量平衡
+- M4A／AAC、ALAC、Opus、APE、DSD
+- 線上串流、歌詞搜尋、自動更新
+- 英文與簡體中文介面（規劃中）
+
+空間音效標成實驗性是有原因的：目前的聽測（單一聽者、單一曲目）顯示它可能讓聲音
+變得不自然，而我們還沒有足夠的證據說它「更好」。預設是關的，喜歡再開。
 
 ## 使用方式
 
@@ -42,7 +60,7 @@ AURORA 是一款以封面、即時頻譜與沉浸式動效為核心的桌面音�
 
 可將單一歌曲、多首歌曲或資料夾拖入播放器，也可以按左下角的資料夾按鈕選擇固定音樂目錄。
 
-加入大型目錄時，AURORA 會保留資料夾結構：
+加入大型目錄時，Novahusk 會保留資料夾結構：
 
 - 根目錄中的歌曲歸入根目錄歌單。
 - 每個含有歌曲的子資料夾會成為獨立歌單。
@@ -75,33 +93,52 @@ AURORA 是一款以封面、即時頻譜與沉浸式動效為核心的桌面音�
 ## 安裝（一般使用者）
 
 到 [Releases](https://github.com/waydefu/MUSIC/releases) 下載
-`AURORA-<版本>-windows-x64.zip`，**完整解壓縮**後雙擊「安裝.bat」。
+`Novahusk-<版本>-windows-x64.zip`，**完整解壓縮**後雙擊「安裝.bat」。
+
+#### 下載後先核對檔案
+
+安裝檔**沒有程式碼簽章**（憑證要錢，這是個人開源專案），所以 Windows SmartScreen
+可能會跳出「Windows 已保護您的電腦」。請先確認檔案真的來自這裡，再決定要不要繼續：
+
+```powershell
+Get-FileHash .\Novahusk-<版本>-windows-x64.zip -Algorithm SHA256
+```
+
+把結果和 Release 頁面上的 SHA256（或同一頁的 `.zip.sha256` 檔）比對。**一致**才按
+「其他資訊」→「仍要執行」；**不一致就刪掉**，不要執行，並請[開 issue](https://github.com/waydefu/MUSIC/issues) 告訴我們。
+雜湊值只能證明檔案和 Release 頁面上的那一份相同，不等於有第三方替它背書。
+
+#### 安裝做了什麼
 
 不需要 Python、Qt 或 VC++ 可轉散發套件 —— 全部都包在裡面，也不需要
 系統管理員權限。安裝腳本會做四件事：複製程式、建立開始功能表與桌面捷徑、
 註冊音訊檔的「開啟方式」、登錄解除安裝資訊（之後可從「設定 → 應用程式」移除）。
 
-> 一定要先解壓縮再執行。直接在壓縮檔裡點 `AURORA.exe` 會失敗 ——
+從 AURORA 0.2.0 或更早的版本升級：先關掉舊版，直接執行新的「安裝.bat」就好。新版裝好
+之後才會移除舊版；設定、播放清單與匯入的 HRTF 會在第一次啟動時複製過來，舊資料夾
+`%APPDATA%\Aurora` 原封不動。標籤與封面快取會重新建立，釘在工作列的舊捷徑要重新釘選。
+
+> 一定要先解壓縮再執行。直接在壓縮檔裡點 `Novahusk.exe` 會失敗 ——
 > 它需要旁邊的 `_internal` 資料夾。
 
 | | |
 |---|---|
-| 程式位置 | `%LOCALAPPDATA%\Programs\AURORA` |
-| 設定與播放清單 | `%APPDATA%\Aurora` |
+| 程式位置 | `%LOCALAPPDATA%\Programs\Novahusk` |
+| 設定與播放清單 | `%APPDATA%\Novahusk` |
 | 系統需求 | Windows 10 1809 以上或 Windows 11，64 位元 |
 | 磁碟空間 | 約 200 MB |
 
 ### 設為預設播放器
 
-安裝後 AURORA 已經在「開啟方式」清單裡。要設成預設：在音樂檔上按右鍵 →
-**開啟方式** → **選擇其他應用程式** → 選「AURORA 極光播放器」→ 按**一律**。
+安裝後 Novahusk 已經在「開啟方式」清單裡。要設成預設：在音樂檔上按右鍵 →
+**開啟方式** → **選擇其他應用程式** → 選「Novahusk 星骸」→ 按**一律**。
 
 Windows 10 之後不允許程式自行把自己設成預設處理常式（`UserChoice` 有雜湊
 保護），這是系統刻意的防護，任何程式都繞不過去。所以這一步必須由使用者確認。
 
 ### 解除安裝
 
-**設定 → 應用程式 → 已安裝的應用程式 → AURORA 極光播放器**，
+**設定 → 應用程式 → 已安裝的應用程式 → Novahusk 星骸**，
 或執行安裝目錄裡的 `uninstall.ps1`。設定與播放清單預設保留，
 加 `-Purge` 可一併清除。
 
@@ -164,7 +201,7 @@ uv run python tools/build_exe.py
 輸出位置：
 
 ```text
-dist/AURORA/AURORA.exe
+dist/Novahusk/Novahusk.exe
 ```
 
 建置腳本使用 PyInstaller `onedir` 模式，會一併收集 Qt QML、應用程式圖示、miniaudio 與 `_cffi_backend`。請勿刪除 EXE 旁的 `_internal` 目錄，否則程式無法啟動。
@@ -181,27 +218,27 @@ uv run python tools/build_app.py --verify
 輸出位置：
 
 ```text
-dist/AURORA.app
+dist/Novahusk.app
 ```
 
 這是 PyInstaller `onedir` app bundle，會一併收集 Qt Quick／QML、Cocoa platform
-plugin、AURORA 圖示、著色器、miniaudio、`_miniaudio` 與 `_cffi_backend`。
-PyInstaller 也會留下 `dist/AURORA-macos` 收集目錄；它是建置副產物，
-`AURORA.app` 本身可獨立移動與開啟。
+plugin、Novahusk 圖示、著色器、miniaudio、`_miniaudio` 與 `_cffi_backend`。
+PyInstaller 也會留下 `dist/Novahusk-macos` 收集目錄；它是建置副產物，
+`Novahusk.app` 本身可獨立移動與開啟。
 
-第一次開啟時，請在 Finder 對 `AURORA.app` 按右鍵 → **打開** → 再確認
+第一次開啟時，請在 Finder 對 `Novahusk.app` 按右鍵 → **打開** → 再確認
 **打開**。之後可直接雙擊，或在專案根目錄用終端機啟動：
 
 ```sh
-open dist/AURORA.app
+open dist/Novahusk.app
 ```
 
 這個 bundle 是個人自用版本，沒有 Apple Developer 簽章或 notarization；也不包含
 DMG、檔案關聯或自動更新。設定、播放清單與封面快取會寫入
-`~/Library/Application Support/Aurora`，不會寫進 `.app`。
+`~/Library/Application Support/Novahusk`，不會寫進 `.app`。
 
 建置腳本不會自動刪除或覆寫既有產物。若輸出已存在，請先自行移走
-`dist/AURORA.app` 與 `dist/AURORA-macos`，或以這個指令只驗證現有產物：
+`dist/Novahusk.app` 與 `dist/Novahusk-macos`，或以這個指令只驗證現有產物：
 
 ```sh
 uv run python tools/build_app.py --skip-build --verify
@@ -256,7 +293,8 @@ CI 蓋不到、只能在實機做的：實際出聲的音訊測試、GUI 外觀�
 - 專案刻意不使用 miniaudio `decode_file`，因為它在 Windows 非 ASCII 路徑上不可靠。
 - 即時頻譜使用 64 個頻帶與峰值保持顯示。
 - 頻譜截止只是一種來源品質推估，不等同編碼器提供的絕對證明。
-- 無損容器若量測到過低的高頻截止，介面會標示為疑似由有損來源轉檔。
+- 「無損容器」只說明檔案格式是無損的（FLAC、WAV），**不保證內容沒有經過有損壓縮**。
+  單憑頻譜看不出來，所以介面不會判定某個檔案是「假無損」。
 - 藍牙編碼資訊來自 Windows 端點、裝置列舉與登錄資料推導，無法取得時會清楚標示為推定或未知。
 
 ## 專案結構
@@ -308,6 +346,9 @@ GPL-3.0 是唯一同時滿足兩者的乾淨選擇。
 | mutagen | GPL-2.0-or-later |
 | miniaudio | MIT |
 | numpy | BSD-3-Clause 等 |
+| cffi | MIT-0 |
+
+發行壓縮檔內附 `THIRD-PARTY-LICENSES.txt`，列出所有打包進去的元件、版本與授權全文。
 
 這代表：你可以自由使用、修改與再散布，但**改作後的版本也必須以 GPL 釋出並附上原始碼**。
 如果需要用在不能開源的專案裡，得先把 `mutagen` 換成授權寬鬆的替代品

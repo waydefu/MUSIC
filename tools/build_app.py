@@ -1,4 +1,4 @@
-"""Build and verify the personal-use Apple Silicon ``AURORA.app`` bundle.
+"""Build and verify the personal-use Apple Silicon ``Novahusk.app`` bundle.
 
 The macOS build is intentionally separate from the Windows PyInstaller spec.
 It creates an onedir app without a Developer ID identity or notarization for
@@ -23,19 +23,19 @@ from pyinstaller_gate import run_pyinstaller
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "aurora-macos.spec"
-BUNDLE = ROOT / "dist" / "AURORA.app"
-COLLECT = ROOT / "dist" / "AURORA-macos"
-EXECUTABLE = BUNDLE / "Contents" / "MacOS" / "AURORA"
+BUNDLE = ROOT / "dist" / "Novahusk.app"
+COLLECT = ROOT / "dist" / "Novahusk-macos"
+EXECUTABLE = BUNDLE / "Contents" / "MacOS" / "Novahusk"
 RESOURCES = BUNDLE / "Contents" / "Resources"
 
-BUNDLE_IDENTIFIER = "io.github.waydefu.aurora"
+BUNDLE_IDENTIFIER = "io.github.waydefu.novahusk"
 
 # 這些路徑同時覆蓋 Qt Quick 的 native framework、Cocoa platform plugin、
 # Qt 自帶 QML 與專案自己的 QML/data。Frameworks 是 frozen runtime 的
 # sys._MEIPASS 所在位置；資料在 Resources，PyInstaller 會建立內部 cross-link。
 REQUIRED = (
     "Contents/Info.plist",
-    "Contents/MacOS/AURORA",
+    "Contents/MacOS/Novahusk",
     "Contents/Frameworks/PySide6/Qt/lib/QtQuick.framework/Versions/A/QtQuick",
     "Contents/Frameworks/PySide6/Qt/plugins/platforms/libqcocoa.dylib",
     "Contents/Frameworks/PySide6/Qt/qml/QtQuick/qmldir",
@@ -221,10 +221,10 @@ def inspect() -> int:
             failures += 1
 
     if not os.access(EXECUTABLE, os.X_OK):
-        print("[error] Contents/MacOS/AURORA is not executable")
+        print("[error] Contents/MacOS/Novahusk is not executable")
         failures += 1
     elif not _check_arm64_macho(EXECUTABLE):
-        print("[error] Contents/MacOS/AURORA is not an arm64 Mach-O executable")
+        print("[error] Contents/MacOS/Novahusk is not an arm64 Mach-O executable")
         failures += 1
 
     plist_path = BUNDLE / "Contents" / "Info.plist"
@@ -239,7 +239,7 @@ def inspect() -> int:
     expected_version = _version()
     expected_plist = {
         "CFBundleIdentifier": BUNDLE_IDENTIFIER,
-        "CFBundleExecutable": "AURORA",
+        "CFBundleExecutable": "Novahusk",
         "CFBundleShortVersionString": expected_version,
         "CFBundleVersion": expected_version,
     }

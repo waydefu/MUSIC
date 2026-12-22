@@ -2,7 +2,7 @@
 
 輸出長這樣（由 QualityPanel 呈現）::
 
-    來源  FLAC · 44.1 kHz / 16-bit / 立體聲 · 無損        ✓實測
+    來源  FLAC · 44.1 kHz / 16-bit / 立體聲 · 無損容器    ✓推導
       ↓   解碼為 32-bit float
     引擎  44.1 kHz → 48 kHz                      ⚠ 有重取樣
       ↓
@@ -57,10 +57,11 @@ def _source_stage(track: Track | None) -> ChainStage:
         return ChainStage("來源", "尚未載入曲目", Confidence.UNKNOWN)
 
     parts = [track.codec.upper() or "未知格式", track.fmt.describe()]
-    parts.append("無損" if track.lossless else "有損")
+    # 只知道容器是無損格式，不知道裡面的內容是不是從有損檔轉過來的。
+    parts.append("無損容器" if track.lossless else "有損")
     if track.bitrate_kbps:
         parts.append(f"{track.bitrate_kbps} kbps")
-    return ChainStage("來源", " · ".join(parts))
+    return ChainStage("來源", " · ".join(parts), Confidence.DERIVED)
 
 
 def _engine_stage(source: AudioFormat | None, engine: AudioFormat | None) -> ChainStage:
@@ -68,14 +69,19 @@ def _engine_stage(source: AudioFormat | None, engine: AudioFormat | None) -> Cha
         return ChainStage("引擎", "尚未啟動", Confidence.UNKNOWN)
 
     if source is None:
-        return ChainStage("引擎", f"{engine.sample_rate / 1000:g} kHz / 32-bit float")
+        return ChainStage(
+            "引擎", f"{engine.sample_rate / 1000:g} kHz / 32-bit float", Confidence.MEASURED
+        )
 
     if source.sample_rate == engine.sample_rate:
-        return ChainStage("引擎", f"{engine.sample_rate / 1000:g} kHz · 未重取樣")
+        return ChainStage(
+            "引擎", f"{engine.sample_rate / 1000:g} kHz · 未重取樣", Confidence.MEASURED
+        )
 
     return ChainStage(
         "引擎",
         f"{source.sample_rate / 1000:g} kHz → {engine.sample_rate / 1000:g} kHz",
+        Confidence.MEASURED,
         warn=True,
     )
 
@@ -89,6 +95,7 @@ def _output_stage(endpoint: EndpointInfo | None) -> ChainStage:
     return ChainStage(
         "輸出",
         f"{endpoint.friendly_name} · {endpoint.transport.label} · {channels}",
+        Confidence.MEASURED,
         warn=endpoint.transport is TransportKind.BLUETOOTH_HFP,
     )
 
@@ -97,7 +104,7 @@ def _endpoint_stage(endpoint: EndpointInfo | None) -> ChainStage:
     fmt = endpoint.effective_format if endpoint else None
     if fmt is None:
         return ChainStage("端點", "讀不到端點格式", Confidence.UNKNOWN)
-    return ChainStage("端點", fmt.describe())
+    return ChainStage("端點", fmt.describe(), Confidence.MEASURED)
 
 
 def _codec_stage(codec: CodecInfo) -> ChainStage:
