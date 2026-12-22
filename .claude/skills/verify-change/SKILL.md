@@ -34,7 +34,7 @@ git diff --stat
   沒有素材就先跑 `PYTHONUTF8=1 uv run python tools/make_test_audio.py`（需要 ffmpeg），
   或明確記錄「本次量到的是縮水的套件」。
 - `--validate-qml` 需要 `QT_QPA_PLATFORM=offscreen` 才能在無頭環境跑。
-- `build_exe.py --verify` 需要幾分鐘，而且會清掉 `dist/AURORA`。
+- `build_exe.py --verify` 需要幾分鐘，而且會清掉 `dist/Novahusk`。
 
 ## 3. 判斷證據新鮮度
 

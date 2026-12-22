@@ -1,4 +1,4 @@
-"""Build the portable Windows AURORA executable.
+"""Build the portable Windows Novahusk executable.
 
 The build is driven by ``aurora.spec`` rather than command-line flags.  A spec
 file is the only reliable way to keep the bundle small: PySide6's PyInstaller
@@ -24,11 +24,11 @@ from pyinstaller_gate import run_pyinstaller
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "aurora.spec"
-BUNDLE = ROOT / "dist" / "AURORA"
+BUNDLE = ROOT / "dist" / "Novahusk"
 
 #: Files that must exist in the bundle or the executable will not start.
 REQUIRED = (
-    "AURORA.exe",
+    "Novahusk.exe",
     "_internal/PySide6/Qt6Quick.dll",
     "_internal/PySide6/plugins/platforms/qwindows.dll",
     "_internal/PySide6/qml/QtQuick/qmldir",
@@ -159,7 +159,7 @@ def verify_runs(seconds: float = 30.0) -> int:
     a Qt plugin or QML module was stripped too aggressively, and it reports the
     failure through the exit code instead of a silent crash.
     """
-    executable = BUNDLE / "AURORA.exe"
+    executable = BUNDLE / "Novahusk.exe"
     print(f"\nvalidating QML inside {executable.name} ...")
     process = subprocess.Popen(
         [str(executable), "--validate-qml"],

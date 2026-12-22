@@ -101,7 +101,25 @@ def test_source_stage_describes_the_file() -> None:
         rolloff=NO_DATA,
     )
     source = _labels(report)["來源"]
-    assert "FLAC" in source and "44.1 kHz" in source and "無損" in source
+    assert "FLAC" in source and "44.1 kHz" in source and "無損容器" in source
+
+
+def test_lossless_is_never_presented_as_measured() -> None:
+    """容器是無損的，不代表內容沒有經過有損壓縮。
+
+    這件事只從檔案格式看得出來，沒有任何量測證明得了，所以帶著「無損」
+    字樣的那一列不可以掛「✓實測」。
+    """
+    report = build_report(
+        track=_flac(),
+        engine_format=ENGINE_48K,
+        endpoint=_endpoint(TransportKind.WIRED),
+        codec=PCM_CODEC,
+        rolloff=NO_DATA,
+    )
+    claims = [stage for stage in report.stages if "無損" in stage.detail]
+    assert claims
+    assert all(stage.confidence is not Confidence.MEASURED for stage in claims)
 
 
 def test_resampling_is_flagged() -> None:

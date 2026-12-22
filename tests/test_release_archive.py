@@ -12,14 +12,15 @@ REQUIRED = (
     "install.ps1",
     "uninstall.ps1",
     "LICENSE.txt",
-    "AURORA/AURORA.exe",
-    "AURORA/_internal/PySide6/Qt6Quick.dll",
-    "AURORA/_internal/PySide6/plugins/platforms/qwindows.dll",
-    "AURORA/_internal/aurora/qml/Main.qml",
-    "AURORA/_internal/aurora/qml/Aurora/shaders/poststack.frag.qsb",
-    "AURORA/_internal/data/bt_codecs.toml",
-    "AURORA/_internal/_cffi_backend.fake.pyd",
-    "AURORA/_internal/_miniaudio.fake.pyd",
+    "THIRD-PARTY-LICENSES.txt",
+    "Novahusk/Novahusk.exe",
+    "Novahusk/_internal/PySide6/Qt6Quick.dll",
+    "Novahusk/_internal/PySide6/plugins/platforms/qwindows.dll",
+    "Novahusk/_internal/aurora/qml/Main.qml",
+    "Novahusk/_internal/aurora/qml/Aurora/shaders/poststack.frag.qsb",
+    "Novahusk/_internal/data/bt_codecs.toml",
+    "Novahusk/_internal/_cffi_backend.fake.pyd",
+    "Novahusk/_internal/_miniaudio.fake.pyd",
 )
 
 
@@ -69,11 +70,11 @@ def test_release_gate_allows_empty_wheel_metadata_marker_but_not_runtime_binary(
     with zipfile.ZipFile(archive, "a") as file:
         # Observed in the real Windows PyInstaller bundle: pip metadata markers
         # can be zero bytes and are never executable/runtime prerequisites.
-        file.writestr("AURORA/_internal/numpy-2.4.6.dist-info/REQUESTED", b"")
+        file.writestr("Novahusk/_internal/numpy-2.4.6.dist-info/REQUESTED", b"")
     assert verify(archive) == 0
 
     with zipfile.ZipFile(archive, "a") as file:
-        file.writestr("AURORA/_internal/other-runtime.dll", b"")
+        file.writestr("Novahusk/_internal/other-runtime.dll", b"")
     assert verify(archive) == 1
 
 
@@ -84,7 +85,7 @@ def test_release_gate_rejects_non_zip(tmp_path: Path) -> None:
 
 
 def test_release_gate_rejects_windows_drive_and_backslash_traversal(tmp_path: Path) -> None:
-    for name in (r"C:\temp\out.txt", r"AURORA\..\escape.txt"):
+    for name in (r"C:\temp\out.txt", r"Novahusk\..\escape.txt"):
         archive = tmp_path / "escape.zip"
         _archive(archive)
         with zipfile.ZipFile(archive, "a") as file:

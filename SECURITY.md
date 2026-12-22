@@ -1,6 +1,6 @@
 # Security Policy
 
-AURORA is a public desktop audio project. Security reports should be handled privately whenever possible.
+Novahusk is a public desktop audio project. Security reports should be handled privately whenever possible.
 
 ## Supported versions
 
@@ -40,7 +40,7 @@ Examples include:
 - unsafe handling of untrusted media, metadata, playlists, or imported data;
 - packaging / installer issues with security impact;
 - CI/CD, dependency, credential, token, or supply-chain vulnerabilities;
-- vulnerabilities in bundled or directly used third-party dependencies when they materially affect AURORA.
+- vulnerabilities in bundled or directly used third-party dependencies when they materially affect Novahusk.
 
 ## Out of scope
 

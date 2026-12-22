@@ -321,11 +321,11 @@ Item {
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: row.lossless
-                        width: 34; height: 16; radius: 8
+                        width: losslessLabel.implicitWidth + 14; height: 16; radius: 8
                         color: Qt.rgba(1, 1, 1, 0.10)
-                        Text { textFormat: Text.PlainText
+                        Text { id: losslessLabel; textFormat: Text.PlainText
                             anchors.centerIn: parent
-                            text: "無損"
+                            text: Strings.losslessContainer
                             color: Qt.rgba(1, 1, 1, 0.6)
                             font.pixelSize: (9) * Appearance.fontScale
                         }

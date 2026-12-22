@@ -164,7 +164,7 @@ def iacc_e3(
 ) -> dict[str, float]:
     """常見 room-acoustics IACC_E3：0–80 ms 的 500/1k/2k Hz octave IACC 平均。
 
-    這是 BRIR/房間診斷參數，不是 AURORA 自然度分數，也不應拿來設定單一
+    這是 BRIR/房間診斷參數，不是 Novahusk 自然度分數，也不應拿來設定單一
     pass/fail 門檻。呼叫端必須提供已知的直達聲抵達位置。
     """
     values = {

@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-from aurora import APP_NAME
+from aurora import APP_NAME, LEGACY_APP_NAME
 
 
 def _meipass() -> str | None:
@@ -51,22 +51,29 @@ def qml_root() -> Path:
     return Path(__file__).resolve().parents[1] / "qml"
 
 
+def _user_data_root() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    base = os.environ.get("APPDATA")
+    return Path(base) if base else Path.home() / "AppData" / "Roaming"
+
+
 def app_data_dir(*, create: bool = True) -> Path:
     """使用者資料目錄。呼叫時確保目錄存在。
 
-    Windows 沿用 ``%APPDATA%\\Aurora``；macOS 則遵循平台慣例，放在
-    ``~/Library/Application Support/Aurora``。其餘平台保留既有的 Windows
+    Windows 用 ``%APPDATA%\\Novahusk``；macOS 則遵循平台慣例，放在
+    ``~/Library/Application Support/Novahusk``。其餘平台保留既有的 Windows
     相容 fallback，避免未支援的平台因為設定路徑而無法啟動。
     """
-    if sys.platform == "darwin":
-        root = Path.home() / "Library" / "Application Support"
-    else:
-        base = os.environ.get("APPDATA")
-        root = Path(base) if base else Path.home() / "AppData" / "Roaming"
-    directory = root / APP_NAME
+    directory = _user_data_root() / APP_NAME
     if create:
         directory.mkdir(parents=True, exist_ok=True)
     return directory
+
+
+def legacy_app_data_dir() -> Path:
+    """改名前的使用者資料目錄。唯讀來源，永遠不建立、也不寫入。"""
+    return _user_data_root() / LEGACY_APP_NAME
 
 
 def config_file() -> Path:

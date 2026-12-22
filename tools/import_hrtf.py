@@ -1,4 +1,4 @@
-"""把 HRTF 資料集的 WAV 轉成 AURORA 用的 ``hrtf.npz``。
+"""把 HRTF 資料集的 WAV 轉成 Novahusk 用的 ``hrtf.npz``。
 
 ## 為什麼是 WAV 而不是 SOFA
 

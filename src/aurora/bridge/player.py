@@ -23,6 +23,7 @@ from typing import get_args
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+from aurora import APP_NAME
 from aurora.audio.engine import AudioEngine
 from aurora.bridge.audiofx import AudioFxController
 from aurora.bridge.lyrics import LyricsController
@@ -88,6 +89,9 @@ class PlayerController(QObject):
         self._audiofx = AudioFxController(self._engine, config, self)
 
         self._index = -1
+        #: 剛剛載入失敗的那一列。失敗後 _index 是 -1（沒有選取），少了它，
+        #: 上／下一首只能從頭再來，永遠走不到壞檔後面的歌。
+        self._failed_row = -1
         self._position = 0.0
         self._energy = 0.0
         self._bass = 0.0
@@ -202,14 +206,14 @@ class PlayerController(QObject):
 
     @Property(str, notify=trackChanged)
     def sourceSummary(self) -> str:
-        """給主畫面小徽章用的一行摘要，例如「FLAC · 44.1kHz · 無損」。"""
+        """給主畫面小徽章用的一行摘要，例如「FLAC · 44.1kHz · 無損容器」。"""
         track = self._track
         if track is None:
             return ""
         parts = [track.codec.upper()]
         if track.fmt:
             parts.append(f"{track.fmt.sample_rate / 1000:g}kHz")
-        parts.append("無損" if track.lossless else f"{track.bitrate_kbps or '?'}kbps")
+        parts.append("無損容器" if track.lossless else f"{track.bitrate_kbps or '?'}kbps")
         return " · ".join(parts)
 
     # ------------------------------------------------------------ 播放狀態
@@ -517,6 +521,7 @@ class PlayerController(QObject):
             return False
         self._playlist.clear()
         self._index = -1
+        self._failed_row = -1
         self._position = 0.0
         self._pending_metadata_paths.clear()
         self._metadata_start_timer.stop()
@@ -538,6 +543,10 @@ class PlayerController(QObject):
             self.toast.emit("音訊裝置尚未安全停止，無法移除目前歌曲。")
             return
         self._playlist.remove_at(row)
+        if row < self._failed_row:
+            self._failed_row -= 1
+        elif row == self._failed_row:
+            self._failed_row = -1
         if row < self._index:
             self._index -= 1
         elif row == self._index:
@@ -581,12 +590,12 @@ class PlayerController(QObject):
 
     @Slot()
     def registerFileTypes(self) -> None:
-        """把 AURORA 加進音訊檔的「開啟方式」。不搶其他播放器的既有關聯。"""
+        """把播放器加進音訊檔的「開啟方式」。不搶其他播放器的既有關聯。"""
         if not adapter().supports_file_associations:
             self.toast.emit("此平台不支援檔案關聯設定。")
             return
         if adapter().register_file_types():
-            self.toast.emit("已可用 AURORA 開啟 MP3、FLAC、WAV、OGG")
+            self.toast.emit(f"已可用 {APP_NAME} 開啟 MP3、FLAC、WAV、OGG")
         else:
             self.toast.emit("註冊失敗，請確認沒有防護軟體阻擋")
         self.fileTypesChanged.emit()
@@ -648,6 +657,8 @@ class PlayerController(QObject):
                 self.toast.emit("音訊裝置仍被佔用，無法切換歌曲。")
                 return False
             self._index = -1
+            self._failed_row = row
+            self._reshuffle()
             self._position = 0.0
             self._theme.apply_cover(None)
             self._lyrics.load_for(None)
@@ -659,7 +670,10 @@ class PlayerController(QObject):
             self.toast.emit("無法載入音訊檔，請確認檔案是否損毀或已移動。")
             return False
         self._index = row
+        self._failed_row = -1
         self._position = 0.0
+        # 直接點歌與還原上次進度都會落在清單中段，要從這首重開一輪。
+        self._reshuffle()
         self._theme.apply_cover(track.cover_path, track.path)
         self._lyrics.load_for(track.path)
         self._quality.set_track(track)
@@ -761,7 +775,7 @@ class PlayerController(QObject):
 
         order = self._shuffle_order if self._config.shuffle else list(range(count))
         try:
-            position = order.index(self._index)
+            position = order.index(self._current_row())
         except ValueError:
             position = -1 if step >= 0 else 0
 
@@ -770,13 +784,34 @@ class PlayerController(QObject):
             if self._config.repeat == "off" and not manual:
                 self.playingChanged.emit()
                 return
+            if nxt < 0 and self._config.shuffle:
+                # 這一輪的第一首再往前，會接到順序裡的最後一首。把它挪到
+                # 最前面，否則播完它就到了這一輪的盡頭，其他歌都不會播。
+                order = order[-1:] + order[:-1]
+                nxt = 0
             nxt %= len(order)
 
         self.playIndex(order[nxt])
+        if self._config.shuffle:
+            # 載入新曲會重開一輪（見 _load）；自動接歌與上／下一首是在走
+            # 同一輪，得把原本的順序接回去，否則會重播剛剛播過的歌。
+            self._shuffle_order = order
+
+    def _current_row(self) -> int:
+        """接歌的起點：目前這首；剛載入失敗時是失敗的那一列；都沒有是 -1。"""
+        return self._index if self._index >= 0 else self._failed_row
 
     def _reshuffle(self) -> None:
-        order = list(range(self._playlist.rowCount()))
+        """重開一輪隨機順序，目前這首固定排第一。
+
+        播放是從目前這首在順序裡的位置往後走；不排到最前面的話，洗牌時
+        落在它前面的歌整輪都不會播到。
+        """
+        current = self._current_row()
+        order = [row for row in range(self._playlist.rowCount()) if row != current]
         random.shuffle(order)
+        if current >= 0:
+            order.insert(0, current)
         self._shuffle_order = order
 
     def _refresh_library(self) -> None:

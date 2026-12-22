@@ -1,6 +1,6 @@
 @echo off
 rem ==================================================================
-rem  AURORA installer launcher.  Double-click this file to install.
+rem  Novahusk installer launcher.  Double-click this file to install.
 rem
 rem  KEEP THIS FILE PURE ASCII, CRLF LINE ENDINGS, NO BOM.
 rem  (These comments are in English for that reason alone -- every

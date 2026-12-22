@@ -349,7 +349,7 @@ Item {
 
             Text { textFormat: Text.PlainText
                 width: parent.width
-                text: "用 AURORA 開啟音樂檔"
+                text: Strings.openWithTitle
                 color: "white"
                 font.pixelSize: 15 * Appearance.fontScale
                 font.weight: Font.DemiBold
@@ -358,9 +358,8 @@ Item {
             Text { textFormat: Text.PlainText
                 width: parent.width
                 text: player.fileTypesRegistered
-                      ? "已註冊。在檔案上按右鍵 →「開啟方式」就能選 AURORA。"
-                      : "註冊後，MP3、FLAC、WAV、OGG 都能用 AURORA 開啟。"
-                        + "這只是加入選項，不會動到你現有的關聯。"
+                      ? Strings.openWithRegistered
+                      : Strings.openWithUnregistered
                 color: Qt.rgba(1, 1, 1, 0.46)
                 font.pixelSize: 11 * Appearance.fontScale
                 wrapMode: Text.WordWrap

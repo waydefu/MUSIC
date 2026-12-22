@@ -1,4 +1,4 @@
-"""Shared PyInstaller build-log policy for AURORA packaging gates.
+"""Shared PyInstaller build-log policy for Novahusk packaging gates.
 
 The goal is not to hide warnings.  A successful frozen build may only contain
 warnings that we have deliberately reviewed and bounded.  Any new PyInstaller
@@ -43,7 +43,7 @@ def warning_is_allowlisted(
     """Return True only for the reviewed PySide6 6.11.1 assetdownloader quirk.
 
     The 6.11.1 wheel has a Qt.labs.assetdownloader qmldir entry whose dynamic
-    plugin is absent. AURORA does not import that QML module. The exception is
+    plugin is absent. Novahusk does not import that QML module. The exception is
     deliberately version-locked: after PySide6 changes, the warning must be
     reviewed again instead of being silently grandfathered forever.
     """
