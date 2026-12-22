@@ -199,6 +199,46 @@ def test_stale_background_result_does_not_override_updated_file(
     assert controller._cache.get(source) is None
 
 
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_next_and_previous_step_over_a_missing_file(
+    controller: PlayerController, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shuffle: bool,
+) -> None:
+    """載入失敗會變成「沒有選取」；上／下一首仍須從壞檔的位置繼續，不能從頭再來。"""
+    monkeypatch.setattr("aurora.bridge.player.random.shuffle", lambda order: None)
+    monkeypatch.setattr(controller._engine, "play", lambda: True)
+    controller._config.shuffle = shuffle
+    files = [_wav(tmp_path / f"{n}.wav") for n in range(5)]
+    controller._add_paths([str(path) for path in files], autoplay_when_empty=False)
+    files[2].unlink()
+
+    controller.playIndex(0)
+    visited = []
+    for _ in range(4):
+        controller.playNext()
+        visited.append(controller.index)
+    assert visited == [1, -1, 3, 4]
+
+    controller.playPrevious()
+    controller.playPrevious()
+    assert controller.index == -1
+    controller.playPrevious()
+    assert controller.index == 1
+
+
+def test_removing_rows_keeps_the_position_of_a_missing_file(
+    controller: PlayerController, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(controller._engine, "play", lambda: True)
+    files = [_wav(tmp_path / f"{n}.wav") for n in range(5)]
+    controller._add_paths([str(path) for path in files], autoplay_when_empty=False)
+    files[2].unlink()
+    controller.playIndex(2)
+    assert controller.index == -1
+    controller.removeAt(0)
+    controller.playNext()
+    assert controller.currentPath == str(files[3])
+
+
 def _play_until_round_ends(player: PlayerController) -> list[int]:
     """從目前這首開始，一路模擬「播完自動接下一首」直到停下，回傳播過的列。"""
     played = [player.index]

@@ -89,6 +89,9 @@ class PlayerController(QObject):
         self._audiofx = AudioFxController(self._engine, config, self)
 
         self._index = -1
+        #: 剛剛載入失敗的那一列。失敗後 _index 是 -1（沒有選取），少了它，
+        #: 上／下一首只能從頭再來，永遠走不到壞檔後面的歌。
+        self._failed_row = -1
         self._position = 0.0
         self._energy = 0.0
         self._bass = 0.0
@@ -518,6 +521,7 @@ class PlayerController(QObject):
             return False
         self._playlist.clear()
         self._index = -1
+        self._failed_row = -1
         self._position = 0.0
         self._pending_metadata_paths.clear()
         self._metadata_start_timer.stop()
@@ -539,6 +543,10 @@ class PlayerController(QObject):
             self.toast.emit("音訊裝置尚未安全停止，無法移除目前歌曲。")
             return
         self._playlist.remove_at(row)
+        if row < self._failed_row:
+            self._failed_row -= 1
+        elif row == self._failed_row:
+            self._failed_row = -1
         if row < self._index:
             self._index -= 1
         elif row == self._index:
@@ -649,6 +657,8 @@ class PlayerController(QObject):
                 self.toast.emit("音訊裝置仍被佔用，無法切換歌曲。")
                 return False
             self._index = -1
+            self._failed_row = row
+            self._reshuffle()
             self._position = 0.0
             self._theme.apply_cover(None)
             self._lyrics.load_for(None)
@@ -660,6 +670,7 @@ class PlayerController(QObject):
             self.toast.emit("無法載入音訊檔，請確認檔案是否損毀或已移動。")
             return False
         self._index = row
+        self._failed_row = -1
         self._position = 0.0
         # 直接點歌與還原上次進度都會落在清單中段，要從這首重開一輪。
         self._reshuffle()
@@ -764,7 +775,7 @@ class PlayerController(QObject):
 
         order = self._shuffle_order if self._config.shuffle else list(range(count))
         try:
-            position = order.index(self._index)
+            position = order.index(self._current_row())
         except ValueError:
             position = -1 if step >= 0 else 0
 
@@ -786,16 +797,21 @@ class PlayerController(QObject):
             # 同一輪，得把原本的順序接回去，否則會重播剛剛播過的歌。
             self._shuffle_order = order
 
+    def _current_row(self) -> int:
+        """接歌的起點：目前這首；剛載入失敗時是失敗的那一列；都沒有是 -1。"""
+        return self._index if self._index >= 0 else self._failed_row
+
     def _reshuffle(self) -> None:
         """重開一輪隨機順序，目前這首固定排第一。
 
         播放是從目前這首在順序裡的位置往後走；不排到最前面的話，洗牌時
         落在它前面的歌整輪都不會播到。
         """
-        order = [row for row in range(self._playlist.rowCount()) if row != self._index]
+        current = self._current_row()
+        order = [row for row in range(self._playlist.rowCount()) if row != current]
         random.shuffle(order)
-        if self._index >= 0:
-            order.insert(0, self._index)
+        if current >= 0:
+            order.insert(0, current)
         self._shuffle_order = order
 
     def _refresh_library(self) -> None:
