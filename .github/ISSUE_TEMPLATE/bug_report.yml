@@ -1,0 +1,93 @@
+name: 問題回報
+description: 播放、介面、安裝或音質資訊有不對的地方
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        謝謝你回報問題。中文或英文都可以。
+
+        **issue 是公開的。** 截圖和路徑可能帶有你的使用者名稱，貼上前請先遮掉。
+        安全性漏洞請改走[安全政策](https://github.com/waydefu/MUSIC/security/policy)，不要寫在這裡。
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 發生了什麼事
+      description: 實際看到或聽到的情況，以及你原本預期的結果。有錯誤訊息請照原文貼上。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+      description: 不一定每次都會發生也沒關係，請寫大約多常發生。
+      placeholder: |
+        1. 把一個資料夾拖進播放器
+        2. 點歌單裡的第二首
+        3. ……
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 哪一部分
+      options:
+        - 播放（出聲、切歌、進度、音量）
+        - 音樂庫或播放清單
+        - 介面或動效
+        - 歌詞或封面
+        - 等化器或空間音效
+        - 音質面板或藍牙資訊
+        - 安裝、解除安裝或開啟方式
+        - 從原始碼執行或建置
+        - 其他或不確定
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: AURORA 版本
+      description: >-
+        Windows 安裝版請看「設定 → 應用程式 → 已安裝的應用程式」，或下載的壓縮檔檔名。
+        從原始碼執行請貼 commit。
+      placeholder: 0.2.0
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 作業系統
+      placeholder: Windows 11 23H2，或 macOS 版本與晶片
+    validations:
+      required: true
+
+  - type: input
+    id: output-device
+    attributes:
+      label: 輸出裝置
+      description: 聲音或藍牙相關的問題請填。
+      placeholder: 有線耳機、USB DAC、藍牙耳機型號
+
+  - type: input
+    id: file-format
+    attributes:
+      label: 音訊檔格式
+      description: >-
+        只有特定檔案出問題時請填。請勿上傳有版權的歌曲，寫格式與取樣率就好。
+      placeholder: FLAC 96 kHz / 24-bit
+
+  - type: textarea
+    id: effects
+    attributes:
+      label: 音效設定
+      description: 聲音聽起來不對時請填：等化器、空間音效、反射與耳機空間化各是開或關，強度多少；全部關掉後是否還會發生。
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截圖或補充

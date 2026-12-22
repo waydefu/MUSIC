@@ -1,0 +1,10 @@
+# 保留空白 issue：SECURITY.md 的備援通報流程要求開一則標題為
+# 「Security contact request」、不含細節的 issue，關掉空白 issue 會讓那條路走不通。
+blank_issues_enabled: true
+contact_links:
+  - name: 安全性漏洞
+    url: https://github.com/waydefu/MUSIC/security/policy
+    about: 請先讀安全政策，不要在公開 issue 貼出漏洞細節或攻擊程式。
+  - name: 安裝與使用說明
+    url: https://github.com/waydefu/MUSIC#readme
+    about: 安裝方式、快捷鍵、支援格式與已知平台限制。
